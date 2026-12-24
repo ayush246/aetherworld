@@ -1,0 +1,79 @@
+<aside class="aw-panel aw-people aw-powers" aria-label="Powers of the world">
+  <div class="aw-people-head">
+    <h2>Powers</h2>
+    <button type="button" class="aw-x" (click)="closed.emit()" aria-label="Close">
+      <span class="material-symbols-outlined">close</span>
+    </button>
+  </div>
+  <div class="aw-chips" role="group" aria-label="What to show">
+    @for (t of tabs; track t.id) {
+      <button type="button" [class.aw-on]="tab() === t.id" [attr.aria-pressed]="tab() === t.id" (click)="tab.set(t.id)">{{ t.label }}</button>
+    }
+  </div>
+
+  @if (view(); as v) {
+    <div class="aw-powers-body">
+      @switch (tab()) {
+        @case ('factions') {
+          @for (w of v.wars; track w.a + w.b) {
+            <p class="aw-war">
+              <span class="material-symbols-outlined">swords</span>
+              <span><b [style.color]="w.aCss">{{ w.a }}</b> at war with <b [style.color]="w.bCss">{{ w.b }}</b></span>
+              <small title="A war ends in a truce when both sides are worn out">{{ w.weary | percent: '1.0-0' }} worn out</small>
+            </p>
+          } @empty {
+            <p class="aw-war aw-peace">
+              <span class="material-symbols-outlined">handshake</span>
+              <span>No wars.@if (v.brewing; as b) { {{ b.a }} and {{ b.b }} are closest to one, at {{ b.tension | percent: '1.0-0' }} tension. }</span>
+            </p>
+          }
+          @for (f of v.factions; track f.id) {
+            <section class="aw-faction" [style.--c]="f.css">
+              <h3>{{ f.name }} <small>{{ f.motto }}</small></h3>
+              <div class="aw-meter"><i [style.width.%]="f.share * 100"></i><span>{{ f.share | percent: '1.0-0' }} of all power</span></div>
+              <p>
+                @for (r of f.realms; track r.id) {
+                  <button type="button" (click)="realm.emit(r.id)" [title]="r.taken ? 'Taken by force; revolt at 100% unrest' : 'Homeland'">{{ r.name }}@if (r.taken) { <small>{{ r.unrest | percent: '1.0-0' }} unrest</small> }</button>
+                } @empty {
+                  <em>Holds nothing</em>
+                }
+              </p>
+            </section>
+          }
+        }
+        @case ('ships') {
+          <button type="button" class="aw-hoard" (click)="visit.emit('cove')" title="Go and see Skull Cove">
+            <span class="material-symbols-outlined">skull</span>
+            <span><b>{{ v.hoard }}</b> in the pirates’ hoard<small>{{ v.taken }} stolen in all · {{ v.sunk }} pirate {{ v.sunk === 1 ? 'ship' : 'ships' }} sunk</small></span>
+          </button>
+          @for (g of [{ name: 'Pirates', list: v.pirates }, { name: 'Warships', list: v.navy }, { name: 'Skyships', list: v.sky }]; track g.name) {
+            <h3>{{ g.name }}</h3>
+            <ol class="aw-people-list aw-works-list">
+              @for (s of g.list; track s.key) {
+                <li>
+                  <button type="button" [style.--c]="s.css" [disabled]="s.hull <= 0" (click)="visit.emit(s.key)" title="Go and see it">
+                    <span class="aw-dot"></span>
+                    <span class="aw-pname"><b>{{ s.name }}</b>@if (s.under !== s.name && g.name !== 'Skyships') { <small>{{ s.under }}</small> }</span>
+                    <span class="aw-pact">{{ s.activity }}@if (s.hull > 0 && s.hull < 1) { · hull {{ s.hull | percent: '1.0-0' }} }</span>
+                  </button>
+                </li>
+              }
+            </ol>
+          }
+        }
+        @case ('wildlife') {
+          @for (r of v.wild; track r.realmId) {
+            <section class="aw-herds" [style.--c]="r.color">
+              <h3>{{ r.realm }}</h3>
+              <p>
+                @for (c of r.counts; track c.id) {
+                  <button type="button" [disabled]="!c.n" (click)="visit.emit('wild:' + r.realmId + ':' + c.id)" title="Go and see them"><b>{{ c.n }}</b> {{ c.name }}</button>
+                }
+              </p>
+            </section>
+          }
+        }
+      }
+    </div>
+  }
+</aside>

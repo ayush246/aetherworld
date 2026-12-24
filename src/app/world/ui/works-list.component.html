@@ -1,0 +1,31 @@
+<aside class="aw-panel aw-people" aria-label="Things people have made">
+  <div class="aw-people-head">
+    <h2>Creations <small>{{ shown().length }} of {{ works().length }}</small></h2>
+    <button type="button" class="aw-x" (click)="closed.emit()" aria-label="Close">
+      <span class="material-symbols-outlined">close</span>
+    </button>
+  </div>
+  <input #search class="aw-search" type="search" placeholder="Name, maker, kind or realm" aria-label="Search creations" [value]="query()" (input)="query.set(search.value)" />
+  <ol class="aw-people-list aw-works-list">
+    @for (w of shown(); track w.id) {
+      <li>
+        <button type="button" [style.--c]="w.color" (click)="visit.emit(w.id)" title="Go and see it">
+          <span class="aw-dot"></span>
+          <span class="aw-pname">
+            <b>{{ w.name }}</b>
+            <small>{{ w.realm }}</small>
+          </span>
+          <span class="aw-pact">
+            @if (w.progress !== null) {
+              {{ w.level ? 'Being improved' : 'Being made' }} by {{ w.maker }} · {{ w.progress | percent: '1.0-0' }}
+            } @else {
+              {{ w.effect }}{{ w.level > 1 ? ' · level ' + w.level : '' }} · by {{ w.maker }}
+            }
+          </span>
+        </button>
+      </li>
+    } @empty {
+      <li class="aw-none">{{ works().length ? 'Nothing matches.' : 'Nobody has made anything yet. Give them a few minutes.' }}</li>
+    }
+  </ol>
+</aside>

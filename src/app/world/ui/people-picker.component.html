@@ -1,0 +1,39 @@
+<aside class="aw-panel aw-people" aria-label="Choose who to follow">
+  <div class="aw-people-head">
+    <h2>Follow someone <small>{{ shown().length }} of {{ total() }}</small></h2>
+    <button type="button" class="aw-x" (click)="closed.emit()" aria-label="Close">
+      <span class="material-symbols-outlined">close</span>
+    </button>
+  </div>
+  <input
+    #search
+    class="aw-search"
+    type="search"
+    placeholder="Name, race, role, realm or activity"
+    aria-label="Search people"
+    [value]="query()"
+    (input)="query.set(search.value)"
+    (keydown.enter)="followFirst()"
+  />
+  <div class="aw-chips" role="group" aria-label="Show">
+    @for (f of filters; track f[0]) {
+      <button type="button" [class.aw-on]="filter() === f[0]" [disabled]="f[0] === 'here' && !here()" (click)="filter.set(f[0])">{{ f[1] }}</button>
+    }
+  </div>
+  <ol class="aw-people-list">
+    @for (p of shown(); track p.id) {
+      <li>
+        <button type="button" [class.aw-current]="p.id === followedId()" [class.aw-away]="p.away" [style.--c]="p.color" (click)="follow.emit(p.id)">
+          <span class="aw-dot"></span>
+          <span class="aw-pname">
+            <b>{{ p.name }}</b>
+            <small>{{ p.title }} · {{ p.realm }}</small>
+          </span>
+          <span class="aw-pact">{{ p.away ? 'Out of sight · ' : '' }}{{ p.activity }}</span>
+        </button>
+      </li>
+    } @empty {
+      <li class="aw-none">Nobody matches.</li>
+    }
+  </ol>
+</aside>

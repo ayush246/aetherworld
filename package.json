@@ -1,0 +1,69 @@
+{
+  "name": "ui-section",
+  "version": "0.0.0",
+  "scripts": {
+    "ng": "ng",
+    "start": "node tools/start.mjs",
+    "app": "node tools/app.mjs",
+    "dev": "ng serve",
+    "build": "ng build",
+    "watch": "ng build --watch --configuration development",
+    "test": "ng test",
+    "serve:ssr:ui-section": "node dist/ui-section/server/server.mjs",
+    "balance": "node tools/balance.mjs",
+    "soak": "node tools/soak.mjs",
+    "duels": "node tools/duels.mjs",
+    "train": "node tools/train.mjs",
+    "models:pack": "node tools/pack-models.mjs"
+  },
+  "private": true,
+  "overrides": {
+    "postprocessing": {
+      "three": "$three"
+    }
+  },
+  "packageManager": "npm@11.21.3",
+  "dependencies": {
+    "@angular/cdk": "^22.3.4",
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/material": "^22.3.4",
+    "@angular/platform-browser": "^22.3.0",
+    "@angular/platform-server": "^22.3.0",
+    "@angular/router": "^22.3.0",
+    "@angular/ssr": "^22.3.1",
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@tensorflow/tfjs-backend-cpu": "^4.22.0",
+    "@tensorflow/tfjs-core": "^4.22.0",
+    "express": "^5.1.0",
+    "n8ao": "^2.1.2",
+    "postprocessing": "^6.39.6",
+    "rxjs": "~7.8.0",
+    "simplex-noise": "^4.0.3",
+    "three": "^0.188.0",
+    "three-custom-shader-material": "^6.4.0",
+    "three.quarks": "^0.18.0",
+    "tone": "^15.1.22",
+    "tslib": "^2.3.0",
+    "yuka": "^0.7.8"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.3.1",
+    "@angular/cli": "^22.3.1",
+    "@angular/compiler-cli": "^22.3.0",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.12.0",
+    "@types/three": "^0.188.0",
+    "@types/yuka": "^0.7.4",
+    "gltfpack": "^1.3.0",
+    "jsdom": "^31.0.0",
+    "prettier": "^3.8.1",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "~6.0.2",
+    "vitest": "^5.0.0"
+  }
+}

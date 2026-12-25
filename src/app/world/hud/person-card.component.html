@@ -1,0 +1,69 @@
+@if (store.selected(); as s) {
+  <aside class="aw-panel aw-card" [style.--c]="s.color">
+    <div class="aw-card-top">
+      <div class="aw-card-head">
+        <b>{{ s.name }}</b>
+        <small>{{ s.title }}</small>
+      </div>
+      <div class="aw-card-nav" role="group" aria-label="Change who you follow">
+        <button type="button" (click)="store.followStep(-1)" title="Previous person here (←)" aria-label="Previous person">
+          <span class="material-symbols-outlined">chevron_left</span>
+        </button>
+        <button type="button" (click)="store.togglePanel('people')" title="Choose who to follow (P)" aria-label="Choose who to follow">
+          <span class="material-symbols-outlined">group</span>
+        </button>
+        <button type="button" (click)="store.followStep(1)" title="Next person here (→)" aria-label="Next person">
+          <span class="material-symbols-outlined">chevron_right</span>
+        </button>
+      </div>
+    </div>
+    @if (store.fellowship(); as f) {
+      <p class="aw-fellow" [style.--c]="f.css">{{ f.name }} · {{ f.members }} {{ f.members === 1 ? 'member' : 'members' }}</p>
+    }
+    <p class="aw-activity"><span class="material-symbols-outlined">location_on</span>{{ s.realm }} · {{ s.activity }}</p>
+    <div class="aw-meter aw-hp"><i [style.width.%]="s.hp * 100"></i><span>Integrity {{ s.hp | percent: '1.0-0' }}</span></div>
+    @if (s.energy >= 0) {
+      <div class="aw-meter aw-en"><i [style.width.%]="s.energy * 100"></i><span>Aether {{ s.energy | percent: '1.0-0' }}</span></div>
+    }
+    @if (s.hunger > 0.05) {
+      <div class="aw-meter aw-hunger" [class.aw-starving]="s.hunger >= 1"><i [style.width.%]="s.hunger * 100"></i><span>{{ s.hunger >= 1 ? 'Starving' : 'Hunger ' + (s.hunger | percent: '1.0-0') }}</span></div>
+    }
+    <p class="aw-tribe"><span class="material-symbols-outlined">flag</span>{{ s.tribe }}@if (s.band) { · {{ s.band }} }@if (s.holding) { · holding {{ s.holding }} }@if (s.carrying) { · carrying {{ s.carrying }} }</p>
+    <ul class="aw-card-stats">
+      <li><b>{{ s.kills }}</b>Hollow purged</li>
+      <li><b>{{ s.wins }}</b>Spars won</li>
+      <li><b>{{ s.traveled }}</b>Journeys</li>
+    </ul>
+    @if (s.weapon) {
+      <p class="aw-weapon"><span class="material-symbols-outlined">auto_fix_high</span>{{ s.weapon }}</p>
+    }
+    @if (store.made().length) {
+      <p class="aw-made">
+        <span class="material-symbols-outlined">construction</span>
+        @for (w of store.made(); track w.id) {
+          <button type="button" (click)="store.visitWork(w.id)" [title]="'Go and see it · ' + w.effect">{{ w.name }}</button>
+        }
+      </p>
+    }
+    @if (s.thought) {
+      <p class="aw-thought">“{{ s.thought }}”</p>
+    }
+    <dl class="aw-mind">
+      @if (store.aim()) {
+        <dt>Wants to</dt><dd>{{ store.aim() }}</dd>
+      }
+      <dt>Nature</dt><dd>{{ s.nature | titlecase }}@if (s.skill) { · good at {{ s.skill }} }</dd>
+      @if (s.friends.length) {
+        <dt>Friends</dt><dd>{{ s.friends.join(', ') }}</dd>
+      }
+      @if (s.rivals.length) {
+        <dt>Rivals</dt><dd>{{ s.rivals.join(', ') }}</dd>
+      }
+      @if (s.memory) {
+        <dt>Recalls</dt><dd>{{ s.memory }}</dd>
+      }
+    </dl>
+    <p class="aw-bio">{{ s.bio }}</p>
+    <a class="aw-record" [routerLink]="['/stats/people', s.name]">Full record</a>
+  </aside>
+}

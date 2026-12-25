@@ -45,7 +45,7 @@ await page.evaluate(
     const sim = ctx.sim;
     const h = window.__aetherHandle;
     // Quiet universe: no rifts, no Hollow, sky camera (cheap to render).
-    sim.riftTimer = 1e9;
+    sim.rifts.timer = 1e9;
     for (const x of [...sim.hollow]) sim.kill(x, null, true);
     h.setMode('free');
     ctx.camera.position.set(0, 3000, 0);

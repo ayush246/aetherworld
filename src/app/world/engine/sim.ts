@@ -1,45 +1,32 @@
+/**
+ * The simulation: its realms, everyone in them, time, and the rules all share (harm, death, duels,
+ * news). The larger systems hang from it: society, rifts, things and deeds.
+ */
 import * as THREE from 'three';
-import type { Ctx, EventKind, RealmView, SimEvent } from './ctx';
 import type { Actor } from './actor';
-import { Realm, type RealmDef } from './realm';
-import { Person } from './people';
-import { Hollow, type HollowKind } from './hollow';
-import { DISCIPLINES, disciplineById } from './powers';
-import { WORLD, type UniverseSave } from './save';
-import { Minion, type MinionOpts } from './minions';
-import { Brains } from './brain';
-import { Minds } from './minds';
-import { DayNight } from './daynight';
-import { attitude } from './races';
-import { Land, SEA } from './land';
-import { Society, type Pack, type SocietySave } from './society';
-
-interface Rift {
-  realm: Realm;
-  pos: THREE.Vector3;
-  t: number;
-  toSpawn: HollowKind[];
-  spawnT: number;
-  pack: Pack;
-  spawned: Hollow[];
-  group: THREE.Group;
-  mat: THREE.ShaderMaterial;
-  closing: number;
-  announcedSafe: boolean;
-  log: RiftLog;
-}
-
-export interface RiftLog {
-  realm: string;
-  opened: number;
-  /** Sim time when the last of its Hollow fell (null while still active). */
-  cleared: number | null;
-  spawned: number;
-  brutes: number;
-}
+import { Brains } from './people/brain';
+import type { Ctx, EventKind, RealmView, SimEvent } from './ctx';
+import { DayNight } from './nature/daynight';
+import { Deeds } from './will/deeds';
+import { Hollow, type HollowKind } from './hollow/hollow';
+import { Land, SEA } from './land/land';
+import { Minds } from './people/minds';
+import { Minion, type MinionOpts } from './powers/minions';
+import type { Pack } from './hollow/packs';
+import { Person } from './people/people';
+import { disciplineById, DISCIPLINES } from './powers/powers';
+import { attitude } from './people/races';
+import { Realm, type RealmDef } from './land/realm';
+import { type RiftLog, Rifts } from './hollow/rifts';
+import { type UniverseSave, WORLD } from './save';
+import { Society, type SocietySave } from './society/society';
+import { Things } from './things/things';
 
 /** Evens out sparring: share of spar damage by discipline, set with tools/duels.mjs for the networks of generation 564 (measure again after training). */
 const SPAR_EDGE: Record<string, number> = { wildcaller: 1.03, phantom: 1.04, psychic: 1.02, elemental: 1.03, arcane: 1.04, engineer: 1.03 };
+
+/** A spar ends when someone is down to this share of their health. */
+const SPAR_END = 0.32;
 
 /** Counters for the balance tool (read via window.__aether.sim.stats). */
 export interface SimStats {
@@ -67,34 +54,6 @@ export interface HotView {
   caption: string;
 }
 
-const RIFT_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }';
-const RIFT_FRAG = /* glsl */ `
-  uniform float uTime; uniform float uOpen; varying vec2 vUv;
-  float h(float x){ return fract(sin(x * 91.7) * 43758.5); }
-  void main(){
-    float y = vUv.y;
-    float w = (0.06 + 0.22 * sin(y * 3.14159)) * uOpen;
-    float jag = (h(floor(y * 24.0 + uTime * 3.0)) - 0.5) * 0.08 * uOpen;
-    float d = abs(vUv.x - 0.5 - jag);
-    float core = smoothstep(w, w * 0.2, d);
-    float glow = smoothstep(w * 3.5, 0.0, d) * 0.6;
-    float scan = 0.7 + 0.3 * sin(y * 80.0 - uTime * 12.0);
-    vec3 col = mix(vec3(1.0, 0.12, 0.25), vec3(1.0, 0.85, 0.9), core) * (core * 3.0 + glow * scan * 1.6);
-    float a = clamp(core + glow, 0.0, 1.0) * smoothstep(0.0, 0.08, y) * smoothstep(1.0, 0.9, y);
-    gl_FragColor = vec4(col, a);
-  }`;
-
-export const riftMat = () =>
-  new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uOpen: { value: 0 } },
-    vertexShader: RIFT_VERT,
-    fragmentShader: RIFT_FRAG,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-
 const _v = new THREE.Vector3();
 
 export class Simulation {
@@ -109,11 +68,11 @@ export class Simulation {
   readonly actors: Actor[] = [];
   readonly events: SimEvent[] = [];
   readonly hotspots: Hotspot[] = [];
-  readonly rifts: Rift[] = [];
-  riftsOpened = 0;
+  /** Where the Hollow come through. */
+  readonly rifts = new Rifts(this);
   defeated = 0;
   time = 0;
-  /** Learned combat tactics, one network per discipline (loaded by world.ts). */
+  /** Learned combat tactics, one network per discipline (loaded by tactics.ts). */
   readonly brains = new Brains();
   /** What the fighters go on learning from real fights (absent while training). */
   minds: Minds | null = null;
@@ -121,11 +80,13 @@ export class Simulation {
   readonly day = new DayNight();
   readonly stats: SimStats = { hollowKills: {}, damage: {}, casts: {}, ultimates: {}, spars: {}, deaths: {}, rifts: [] };
   private nextEvent = 1;
-  private riftTimer = 7;
   private lastCitizenEvent = -99;
   private ctx!: Ctx;
   /** Tribes, resources, warbands and Hollow packs. */
   society!: Society;
+  /** Loose things, and what people do of their own accord. */
+  things!: Things;
+  deeds!: Deeds;
 
   // ------------------------------------------------------------ setup
 
@@ -197,9 +158,12 @@ export class Simulation {
     for (const r of this.realms) r.outside = (x, z) => this.land.height(x, z);
     for (const route of this.land.routes) ctx.universe.connect(this.realmById(route.a)!, this.realmById(route.b)!, route);
     this.society = new Society(ctx, this);
+    this.things = new Things(ctx, this);
+    this.deeds = new Deeds(ctx, this);
   }
 
   populate(ctx: Ctx): void {
+    for (const r of this.realms) r.openDoors();
     for (const r of this.realms) {
       const disc = r.def.discipline ? disciplineById(r.def.discipline) : null;
       if (disc) {
@@ -209,7 +173,7 @@ export class Simulation {
         for (let i = 0; i < 6; i++) this.spawnPerson(ctx, 'wielder', r, disc);
         for (let i = 0; i < 12; i++) this.spawnPerson(ctx, 'citizen', r, null);
       } else {
-        for (let i = 0; i < DISCIPLINES.length; i++) this.spawnPerson(ctx, 'wielder', r, DISCIPLINES[i]);
+        for (const d of DISCIPLINES) this.spawnPerson(ctx, 'wielder', r, d);
         for (let i = 0; i < 30; i++) this.spawnPerson(ctx, 'citizen', r, null);
       }
       // Some residents work: a merchant at every stall, two guards at a castle's gates.
@@ -367,6 +331,11 @@ export class Simulation {
 
   // ------------------------------------------------------------ combat
 
+  /** How hard a discipline hits in spars: kept even by what happens in them (minds.ts), as measured where nobody learns. */
+  private edge(disc: string): number {
+    return this.minds?.edge(disc) ?? SPAR_EDGE[disc] ?? 1;
+  }
+
   hurt(target: Actor, amount: number, src: Actor | null, o: { color?: string; knock?: THREE.Vector3; silent?: boolean } = {}): void {
     if (!target.alive || target.hidden || amount <= 0) return;
     const duel = !!src && src.duelWith === target && target.duelWith === src;
@@ -378,7 +347,7 @@ export class Simulation {
     if (target.invuln > 0) return;
     // ±15% per hit, so fights aren't decided by exact hit-count breakpoints.
     amount *= 0.85 + Math.random() * 0.3;
-    if (duel) amount *= 0.45 * (SPAR_EDGE[(src as Person).discipline?.id ?? ''] ?? 1);
+    if (duel) amount *= 0.45 * this.edge((src as Person).discipline?.id ?? '');
     // Forged arms: a tribe's wielders hit the Hollow harder and take less from them.
     if (!duel && this.society) {
       if (src instanceof Person && target instanceof Hollow) amount *= 1 + 0.08 * this.society.tribeOf(src.home).arms;
@@ -420,8 +389,8 @@ export class Simulation {
       _v.y += target.height * 0.6;
       this.ctx.labels.number(_v, String(Math.round(amount)), o.color ?? '#ffffff', amount >= 40);
     }
-    if (duel && target.hp < target.maxHp * 0.32) {
-      target.hp = target.maxHp * 0.32;
+    if (duel && target.hp < target.maxHp * SPAR_END) {
+      target.hp = target.maxHp * SPAR_END;
       this.endDuel(src as Person, target as Person, src as Person);
       return;
     }
@@ -437,13 +406,11 @@ export class Simulation {
       const why = cause ?? (src instanceof Hollow ? 'hollow' : src instanceof Person ? 'person' : 'other');
       const row = (st.deaths[target.kind] ??= {});
       row[why] = (row[why] ?? 0) + 1;
-      if (src && src !== target && !cause) this.minds?.died(target.brainSlot);
       // The Hollow feed on those they fell: essence toward a nest.
       if (src instanceof Hollow && src.pack) src.pack.essence += target.kind === 'citizen' ? 6 : 10;
     } else if (target instanceof Hollow) {
       const key = src instanceof Person && src.discipline ? src.discipline.id : 'other';
       st.hollowKills[key] = (st.hollowKills[key] ?? 0) + 1;
-      if (src instanceof Person) this.minds?.felled(src.brainSlot);
     }
     if (target instanceof Person) {
       target.die(this.ctx);
@@ -463,6 +430,7 @@ export class Simulation {
       this.defeated++;
       if (target.kind === 'nest') this.society.onNestRazed(target, src);
       if (src instanceof Person) {
+        this.deeds.rescued(src, target);
         src.refreshTitle();
         if (target.kind === 'brute') this.event('combat', `${src.name} felled a Hollow Brute`, src.css, target.realm);
       }
@@ -483,6 +451,11 @@ export class Simulation {
     }
     this.ctx.smoke.emit({ pos: a.pos.clone().setY(SEA), count: 24, speed: 4, spread: 0.6, vel: new THREE.Vector3(0, 5, 0), color: 0xcfe0ee, size: 0.5, sizeEnd: 1.4, life: 0.9, gravity: 12 });
     this.kill(a, by, a instanceof Person, 'void');
+  }
+
+  /** Whether the Hollow are, or are about to be, loose in a realm. */
+  besieged(r: Realm): boolean {
+    return this.rifts.list.some((x) => x.realm === r && x.toSpawn.length > 0) || this.hollow.some((h) => h.alive && h.realm === r);
   }
 
   activeDuels(): number {
@@ -518,9 +491,11 @@ export class Simulation {
     b.endSpar();
     if (!winner) return;
     const loser = winner === a ? b : a;
+    // A spar ends at a third of the loser's health: how much more than that the winner has left.
+    const lead = (winner.hp / winner.maxHp - SPAR_END) / (1 - SPAR_END);
     if (raid) {
       loser.burn = 0;
-      this.society.onRaidDuel(winner, loser);
+      this.society.campaigns.onRaidDuel(winner, loser);
       this.ping(winner.center, 4, winner, winner.realm);
       return;
     }
@@ -528,8 +503,9 @@ export class Simulation {
     if (winner.discipline && loser.discipline) {
       (sp[winner.discipline.id] ??= { wins: 0, losses: 0 }).wins++;
       (sp[loser.discipline.id] ??= { wins: 0, losses: 0 }).losses++;
-      this.minds?.spar(winner.brainSlot, loser.brainSlot);
+      this.minds?.spar(winner, loser, lead);
     }
+    this.deeds.sparred(winner, loser);
     winner.wins++;
     winner.refreshTitle();
     loser.burn = 0;
@@ -557,129 +533,6 @@ export class Simulation {
     this.hotspots.push({ pos: pos.clone(), weight, actor, realm: realm ?? actor?.realm ?? this.realmAt(pos), view });
   }
 
-  // ------------------------------------------------------------ rifts
-
-  private openRift(): void {
-    const ctx = this.ctx;
-    // Prefer realms without an active rift; the Nexus is hit less often.
-    const choices = this.realms.filter((r) => !this.rifts.some((x) => x.realm === r));
-    if (!choices.length) return;
-    const weights = choices.map((r) => (r === this.nexus ? 0.5 : 1));
-    let roll = Math.random() * weights.reduce((a, b) => a + b, 0);
-    let realm = choices[0];
-    for (let i = 0; i < choices.length; i++) {
-      roll -= weights[i];
-      if (roll <= 0) {
-        realm = choices[i];
-        break;
-      }
-    }
-    const pos = realm.randomPoint(realm === this.nexus ? 50 : 22);
-    if (realm === this.nexus && realm.distToCenter(pos) < 20) pos.add(new THREE.Vector3(25, 0, 0));
-    pos.y = realm.height(pos.x, pos.z);
-    const big = this.riftsOpened > 1 && Math.random() < 0.55;
-    const toSpawn: HollowKind[] = [];
-    const n = 7 + Math.floor(Math.random() * 5) + Math.min(7, Math.floor(this.riftsOpened / 2));
-    for (let i = 0; i < n; i++) toSpawn.push(Math.random() < 0.45 ? 'wisp' : 'sentinel');
-    if (big) toSpawn.splice(2, 0, 'brute');
-    if (big && Math.random() < 0.3) toSpawn.push('brute');
-
-    const mat = riftMat();
-    const group = new THREE.Group();
-    const tear = new THREE.Mesh(new THREE.PlaneGeometry(9, 16), mat);
-    tear.position.y = 8;
-    group.add(tear);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(5, 5.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2a4a).multiplyScalar(2), transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }));
-    ring.position.y = 0.15;
-    group.add(ring);
-    group.position.copy(pos);
-    ctx.scene.add(group);
-    const log: RiftLog = { realm: realm.def.id, opened: this.time, cleared: null, spawned: toSpawn.length, brutes: toSpawn.filter((k) => k === 'brute').length };
-    this.stats.rifts.push(log);
-    const pack = this.society.newPack(realm, pos);
-    const rift: Rift = { realm, pos, t: 0, toSpawn, spawnT: 2, spawned: [], group, mat, closing: 0, announcedSafe: false, log, pack };
-    this.rifts.push(rift);
-    // Tracked here (not by comparing counts) so a rift that opens in the same frame
-    // another one closes is still announced and logged when it is cleared.
-    this.riftHistory.push(rift);
-    this.riftsOpened++;
-    this.event('rift', `A rift tore open in ${realm.def.name}${big ? ' — something large stirs' : ''}`, '#ff4a64', realm);
-    this.ping(pos.clone().setY(pos.y + 4), 12, null, realm);
-    ctx.sfx.play('dark', pos, 0.8);
-
-    // Call for help: wielders elsewhere answer the rift.
-    const helpers = this.people
-      .filter((p) => p.kind === 'wielder' && p.alive && p.realm !== realm && !p.inTransit && p.state !== 'fight')
-      .sort(() => Math.random() - 0.5)
-      .slice(0, big ? 4 : 2);
-    for (const h of helpers) h.summonTo(ctx, realm, 'Answering the rift');
-    this.society.onRift(realm);
-  }
-
-  private updateRifts(dt: number): void {
-    const ctx = this.ctx;
-    // The dark is when the Hollow come through.
-    this.riftTimer -= dt * (this.day.isNight ? 1.7 : 1);
-    const alive = this.hollow.filter((h) => h.alive && h.kind !== 'nest').length;
-    if (this.riftTimer <= 0) {
-      this.riftTimer = 22 + Math.random() * 18;
-      if (alive < 48 && this.rifts.length < 4) this.openRift();
-    }
-    for (let i = this.rifts.length - 1; i >= 0; i--) {
-      const r = this.rifts[i];
-      r.t += dt;
-      r.mat.uniforms['uTime'].value = r.t;
-      const open = r.closing > 0 ? Math.max(0, 1 - r.closing / 1.5) : Math.min(1, r.t / 1.5);
-      r.mat.uniforms['uOpen'].value = open;
-      // Face the camera around Y.
-      r.group.rotation.y = Math.atan2(ctx.camera.position.x - r.pos.x, ctx.camera.position.z - r.pos.z);
-      if (Math.random() < dt * 20 * open) {
-        const a = Math.random() * Math.PI * 2;
-        ctx.glow.emit({ pos: r.pos.clone().add(new THREE.Vector3(Math.cos(a) * 4, Math.random() * 12, Math.sin(a) * 4)), count: 1, speed: 0.5, vel: new THREE.Vector3(-Math.cos(a) * 2, 0.5, -Math.sin(a) * 2), color: 0xff2a4a, color2: 0x220008, size: 0.4, life: 1, intensity: 3, drag: 0 });
-      }
-      if (r.closing > 0) {
-        r.closing += dt;
-        if (r.closing > 1.6) {
-          ctx.scene.remove(r.group);
-          r.group.traverse((o) => {
-            (o as THREE.Mesh).geometry?.dispose();
-            ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose();
-          });
-          r.mat.dispose();
-          this.rifts.splice(i, 1);
-        }
-        continue;
-      }
-      if (r.toSpawn.length) {
-        r.spawnT -= dt;
-        if (r.spawnT <= 0) {
-          r.spawnT = 1.4 + Math.random() * 1.2;
-          const kind = r.toSpawn.shift()!;
-          const p = r.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 5, 0, (Math.random() - 0.5) * 5));
-          p.y = r.realm.height(p.x, p.z);
-          const h = this.spawnHollow(kind, r.realm, p, r.pack);
-          r.spawned.push(h);
-          r.pack.spawning = r.toSpawn.length > 0;
-          if (kind === 'brute') this.ping(p, 6, h, r.realm);
-        }
-      } else if (r.t > 4 && r.closing === 0) {
-        r.closing = 0.001;
-        r.pack.spawning = false;
-      }
-    }
-    // Announce realms cleared of their rift's spawn.
-    for (const r of this.riftHistory) {
-      if (r.announcedSafe || r.toSpawn.length || r.spawned.some((h) => h.alive)) continue;
-      r.announcedSafe = true;
-      r.log.cleared = this.time;
-      let best: Person | null = null;
-      for (const p of this.people) if (p.realm === r.realm && p.isWielder && p.alive && (!best || p.kills > best.kills)) best = p;
-      this.event('victory', `${r.realm.def.name} is safe again${best ? ` — ${best.name} led the defence` : ''}`, '#7dffb0', r.realm);
-    }
-    this.riftHistory = this.riftHistory.filter((r) => !r.announcedSafe);
-  }
-
-  private riftHistory: Rift[] = [];
   private timers: { at: number; fn: () => void }[] = [];
 
   /** Schedule fn after `sec` seconds of simulation time. */
@@ -705,7 +558,7 @@ export class Simulation {
   /** From now on the fighters learn from what happens to them. Call before restoring a save. */
   startLearning(): void {
     const members = DISCIPLINES.map((d) => this.people.filter((p) => p.kind === 'wielder' && p.discipline === d));
-    this.minds = new Minds(this.brains, DISCIPLINES.map((d) => d.id), members);
+    this.minds = new Minds(this.brains.generation, DISCIPLINES.map((d) => ({ id: d.id, name: d.name, css: d.css, powers: d.abilities.map((a) => a.name) })), members, SPAR_EDGE);
     this.minds.onLesson = (id) => {
       const d = disciplineById(id);
       if (d) this.event('life', `The ${d.name} wielders learned from their fights`, d.css, null);
@@ -718,10 +571,12 @@ export class Simulation {
     this.day.update(this.time);
     this.brains.update(dt);
     this.runTimers();
-    this.updateRifts(dt);
+    this.rifts.update(this.ctx, dt);
 
     for (const p of this.people) p.update(ctx, dt);
     this.society.update(dt);
+    this.deeds.company.update();
+    this.things.update(dt);
     for (let i = this.minions.length - 1; i >= 0; i--) {
       const m = this.minions[i];
       m.update(ctx, dt);
@@ -754,17 +609,29 @@ export class Simulation {
     }
   }
 
+  private readonly crowd: Actor[] = [];
+
   /** Cheap pairwise push-apart so crowds don't overlap. */
   private separate(): void {
-    const list = this.actors;
+    // Realm by realm from west to east: only the next few along can be close enough to touch.
+    const list = this.crowd;
+    list.length = 0;
+    let widest = 0;
+    for (const a of this.actors) {
+      if (!a.alive || a.hidden || a.airborne || a.held) continue;
+      list.push(a);
+      widest = Math.max(widest, a.radius);
+    }
+    list.sort((a, b) => (a.realm === b.realm ? a.pos.x - b.pos.x : a.realm.def.seed - b.realm.def.seed));
     const n = list.length;
     for (let i = 0; i < n; i++) {
       const a = list[i];
-      if (!a.alive || a.hidden || a.airborne || a.held) continue;
       for (let j = i + 1; j < n; j++) {
         const b = list[j];
-        if (!b.alive || b.hidden || b.airborne || b.held || b.realm !== a.realm) continue;
+        if (b.realm !== a.realm) break;
         const dx = b.pos.x - a.pos.x;
+        // (Half a metre to spare, as people are pushed about along the way.)
+        if (dx > a.radius + widest + 0.5) break;
         const dz = b.pos.z - a.pos.z;
         const min = a.radius + b.radius;
         const d2 = dx * dx + dz * dz;
@@ -781,7 +648,6 @@ export class Simulation {
     }
     // Nobody stands inside walls, houses or rocks (crowd pushing included).
     for (const a of list) {
-      if (!a.alive || a.hidden || a.airborne || a.held) continue;
       a.realm.obstacles.pushOut(a.pos, a.radius);
     }
   }
@@ -794,16 +660,18 @@ export class Simulation {
       world: WORLD,
       savedAt: Date.now(),
       simTime: this.time,
-      riftsOpened: this.riftsOpened,
+      riftsOpened: this.rifts.opened,
       defeated: this.defeated,
       realms: this.realms.map((r) => ({ id: r.def.id, name: r.def.name, css: r.def.css })),
       people: this.people.map((p) => p.toSave()),
       events: this.events.map(({ time, kind, text, color, realm }) => ({ time, kind, text, color, realm })),
-      ruins: Object.fromEntries(this.realms.map((r) => [r.def.id, r.structures.save()]).filter(([, list]) => list.length)),
+      ruins: Object.fromEntries(this.realms.map((r) => [r.def.id, r.structures.save()] as const).filter(([, list]) => list.length)),
       society: this.society.save(),
       minds: this.minds?.save(),
       wild: this.ctx.wild?.save(),
       pirates: this.ctx.pirates?.save(),
+      things: this.things.save(),
+      fellowships: this.deeds.company.fellowships,
     };
   }
 
@@ -841,14 +709,17 @@ export class Simulation {
     }
     this.society.load(save.society as SocietySave | undefined, (save.world ?? 1) < WORLD);
     this.minds?.load(save.minds);
-    this.riftsOpened = save.riftsOpened;
+    this.things.load(save.things);
+    this.deeds.company.load(save.fellowships);
+    for (const p of this.people) p.willAt += this.time;
+    this.rifts.opened = save.riftsOpened;
     this.defeated = save.defeated;
     // Spar cooldowns were set relative to a sim clock that started at 0.
     for (const p of this.people) p.nextSpar += this.time;
     this.timers.forEach((t) => (t.at += this.time));
     this.events.length = 0;
     for (const e of save.events.slice(0, 49)) {
-      this.events.push({ id: this.nextEvent++, time: e.time, kind: e.kind as EventKind, text: e.text, color: e.color, realm: e.realm });
+      this.events.push({ id: this.nextEvent++, time: e.time, kind: e.kind, text: e.text, color: e.color, realm: e.realm });
     }
     this.event('life', 'The universe resumes. Welcome back, Observer.', '#6fe2ff', this.nexus);
     return restored;

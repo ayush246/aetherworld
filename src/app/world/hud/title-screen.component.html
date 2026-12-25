@@ -1,0 +1,65 @@
+<div class="aw-title">
+  <div class="aw-title-inner">
+    <p class="aw-kicker">A living digital universe</p>
+    <h1>AETHERFALL</h1>
+    <!-- Whoever comes back knows all this: what happened meanwhile comes first. -->
+    <p class="aw-lore" [hidden]="store.ready() && store.resume()">
+      Eleven realms share one wide world of seas, mountains, rivers and cities, joined by roads and sailing ships. A few souls can summon blades, hammers, pistols
+      and rifles from raw code, and bend storms, minds, runes, machines, shadow, armour, illusion, speed, sound and
+      spirit beasts to their will. Five factions fight over the realms, pirates hunt the sea lanes, wolves hunt
+      the deer, and the Hollow pour from rifts in reality. Nobody is waiting for you. Watch.
+    </p>
+    @if (store.error(); as err) {
+      <p class="aw-error">The universe failed to compile: {{ err }}</p>
+    } @else if (!store.ready()) {
+      <div class="aw-progress"><div [style.width.%]="store.progress() * 100"></div></div>
+      <small class="aw-plabel">{{ store.progressLabel() }}…</small>
+    } @else {
+      @if (store.resume(); as r) {
+        <section class="aw-away" aria-label="While you were away">
+          @if (r.away; as a) {
+            <h2>While you were away <small>{{ a.realSeconds | duration }}</small></h2>
+            <ul class="aw-away-stats">
+              <li><b>{{ a.spars | number }}</b>Spars</li>
+              <li><b>{{ a.rifts | number }}</b>Rifts</li>
+              <li><b>{{ a.purged | number }}</b>Hollow purged</li>
+              <li><b>{{ a.journeys | number }}</b>Journeys</li>
+              <li><b>{{ a.derezzed | number }}</b>Wielders derezzed</li>
+              <li><b>{{ a.rankUps.length | number }}</b>Rank-ups</li>
+            </ul>
+            @if (a.highlights.length) {
+              <ol class="aw-away-list">
+                @for (e of a.highlights; track $index) {
+                  <li [style.--c]="e.color"><span class="material-symbols-outlined">{{ kinds[e.kind].icon }}</span>{{ e.text }}</li>
+                }
+              </ol>
+            }
+            @if (a.realSeconds > a.simSeconds) {
+              <small class="aw-away-note">History is written for up to {{ a.simSeconds | duration }} of absence.</small>
+            }
+          } @else {
+            <h2>Universe resumed <small>universe time {{ r.simTime | clock }}</small></h2>
+          }
+        </section>
+      }
+      <div class="aw-enter-row">
+        <button type="button" class="aw-enter" (click)="store.start()">{{ store.resume() ? 'Return as Observer' : 'Enter as Observer' }}</button>
+        @if (store.resume()) {
+          <a class="aw-reset" routerLink="/stats">Statistics and history</a>
+          <button type="button" class="aw-reset" [class.aw-confirm]="confirmReset()" [disabled]="resetting()" (click)="newUniverse()">
+            {{ resetting() ? 'Unmaking…' : confirmReset() ? 'Erase this universe? Click again' : 'Start a new universe' }}
+          </button>
+        }
+      </div>
+    }
+    @if (store.ready() && store.resume()) {
+      <p class="aw-hint">Press <kbd>?</kbd> in the world for all keys</p>
+    } @else {
+      <ul class="aw-keys aw-keys-compact">
+        @for (k of keys; track k[0]) {
+          <li><kbd>{{ k[0] }}</kbd>{{ k[1] }}</li>
+        }
+      </ul>
+    }
+  </div>
+</div>

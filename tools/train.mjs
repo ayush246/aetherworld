@@ -11,6 +11,9 @@
  *   npm run train -- --eval 21 --from a.json --against b.json    compare two sets of networks
  *     (either may be a brain file or a saved universe, whose fighters have learned from life)
  *
+ *   npm run train -- --live 5000 --eval 60 --against public/brains.json    does learning from life help?
+ *     (lives through that many spars quickly, then compares; nothing is published)
+ *
  * Options: --pairs 6 --sigma 0.1 --lr 0.03 --duels 2 --gauntlets 1 --speed 24 --concurrent 24
  *          --show (visible browser)  --dist dist-test/browser/brains.json (copy target)
  */
@@ -37,7 +40,7 @@ const opts = {
   speed: num('speed', 24),
   concurrent: num('concurrent', 24),
 };
-const evalOnly = args.eval !== undefined && args.generations === undefined;
+const evalOnly = (args.eval !== undefined || args.live !== undefined) && args.generations === undefined;
 const evalEpisodes = args.eval === true ? 8 : num('eval', 0);
 const brainsPath = join(root, 'public', 'brains.json');
 // Where the finished brains are also copied so a running prod build serves them (--dist to change).
@@ -72,7 +75,7 @@ await page.waitForFunction(() => window.__aetherTrain && window.__aether?.sim?.p
 const readBrains = (path) => {
   const f = JSON.parse(readFileSync(path, 'utf8'));
   const minds = (f.save ?? f).minds;
-  return minds ? { version: 1, generation: minds.from, brains: minds.brains } : f;
+  return minds?.brains ? { version: 1, generation: minds.from, brains: minds.brains } : f;
 };
 if (args.against && !(await page.evaluate((f) => window.__aetherTrain.against(f), readBrains(String(args.against))))) throw new Error(`${args.against} holds no networks`);
 if (resume) {
@@ -134,6 +137,14 @@ if (!evalOnly) {
   await page.evaluate((o) => window.__aetherTrain.start(o), opts);
   await poll((s) => !s.running);
   console.log(`\nTraining finished: ${await save(true)} generations in public/brains.json`);
+}
+
+if (args.live) {
+  await page.evaluate((n, o) => window.__aetherTrain.startLiving(n, { speed: o.speed, concurrent: o.concurrent }), num('live', 5000), opts);
+  await poll((s) => !s.running);
+  const lived = await page.evaluate(() => window.__aetherTrain.lived);
+  console.log(`\nLived through ${num('live', 5000)} spars, ${lived.lessons} lessons:`);
+  console.table(Object.fromEntries(Object.entries(lived.schools).map(([id, s]) => [id, { won: +(s.won / (s.won + s.lost)).toFixed(2), edge: s.edge, habits: s.habits.join(' ') }])));
 }
 
 if (evalEpisodes > 0) {

@@ -13,6 +13,8 @@ const bin = join(dirname(createRequire(import.meta.url).resolve('gltfpack/packag
 function* glbs(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
+    // The animals carry colours and joint data that gltfpack would drop.
+    if (e.isDirectory() && e.name === 'wild') continue;
     if (e.isDirectory()) yield* glbs(p);
     else if (e.name.endsWith('.glb') && !e.name.endsWith('.tmp.glb')) yield p;
   }

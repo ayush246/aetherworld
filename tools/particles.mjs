@@ -2,7 +2,7 @@
 // public/textures/particles.png. A 4 × 2 grid of 128 px white sprites whose alpha is the shape:
 //   0 soft glow   1 smoke puff   2 smoke puff (another)   3 spark streak
 //   4 star flare  5 flame        6 shard                  7 ring
-// The order must match SPRITES in src/app/world/engine/particles.ts.
+// The order must match SPRITES in src/app/world/engine/drawing/particles.ts.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';

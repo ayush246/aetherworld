@@ -1,6 +1,6 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, effect, ElementRef, input, output, signal, viewChild, ViewEncapsulation } from '@angular/core';
 import { PercentPipe } from '@angular/common';
-import type { WorkEntry } from '../engine/works';
+import type { WorkEntry } from '../engine/society/works';
 import { SymbolDirective } from './symbol.directive';
 
 const REFRESH_MS = 2000;

@@ -4,16 +4,19 @@
 //
 // Needs ImageMagick (`magick`) and KTX-Software (`toktx`). Downloads go to --cache (not the repo);
 // already-downloaded files are reused.
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
 
 export const SETS = [
-  'metal_plate', 'dark_rock', 'cracked_red_ground', 'burned_ground_01', 'dry_ground_01', 'marble_rock_01',
-  'leafy_grass', 'mossy_rock', 'gravel_ground_01', 'rock_face', 'sand_01', 'snow_02',
+  'hexagonal_concrete_paving', 'asphalt_02', 'rocky_terrain_02', 'dark_rock', 'cracked_red_ground', 'burned_ground_01', 'dry_ground_01', 'marble_rock_01',
+  'leafy_grass', 'mossy_rock', 'gravel_ground_01', 'rock_face_03', 'sand_01', 'snow_02',
   // Buildings, trees and works (surfaces.ts).
-  'medieval_blocks_02', 'weathered_planks', 'plastered_wall', 'roof_slates_02', 'bark_brown_02',
+  'medieval_blocks_02', 'weathered_planks', 'plastered_wall', 'roof_slates_02', 'bark_brown_02', 'metal_plate',
 ];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,7 +25,7 @@ const arg = (name, def) => {
   return i > 0 ? process.argv[i + 1] : def;
 };
 const cache = arg('cache', join(root, '.texture-cache'));
-const res = arg('res', '1k');
+const res = arg('res', '2k');
 const out = join(root, 'public', 'textures', 'terrain');
 mkdirSync(cache, { recursive: true });
 mkdirSync(out, { recursive: true });
@@ -38,7 +41,7 @@ async function download(url, file) {
 }
 
 const manifest = { source: 'Poly Haven (polyhaven.com), CC0 1.0', res, sets: {} };
-for (const id of SETS) {
+async function make(id) {
   const files = await (await fetch(`https://api.polyhaven.com/files/${id}`, { headers })).json();
   const info = await (await fetch(`https://api.polyhaven.com/info/${id}`, { headers })).json();
   const diffUrl = files.Diffuse?.[res]?.jpg?.url;
@@ -51,17 +54,22 @@ for (const id of SETS) {
   // toktx reads PNG; ImageMagick converts (and strips anything odd in the JPEGs).
   const diffPng = join(cache, `${id}_diff.png`);
   const norPng = join(cache, `${id}_nor.png`);
-  execFileSync('magick', [diffJpg, '-strip', '-alpha', 'off', diffPng]);
+  await run('magick', [diffJpg, '-strip', '-alpha', 'off', diffPng]);
   // Normals at half resolution: terrain detail reads the same, at a quarter of the size.
-  execFileSync('magick', [norJpg, '-strip', '-alpha', 'off', '-resize', '50%', norPng]);
+  await run('magick', [norJpg, '-strip', '-alpha', 'off', '-resize', '50%', norPng]);
   // Colour: ETC1S (small, fine for albedo). Normals: UASTC + zstd (keeps detail).
-  execFileSync(toktx, ['--t2', '--encode', 'etc1s', '--clevel', '4', '--qlevel', '200', '--genmipmap', '--assign_oetf', 'srgb', join(out, `${id}_diff.ktx2`), diffPng]);
-  execFileSync(toktx, ['--t2', '--encode', 'uastc', '--uastc_quality', '2', '--uastc_rdo_l', '1.0', '--zcmp', '18', '--genmipmap', '--assign_oetf', 'linear', join(out, `${id}_nor.ktx2`), norPng]);
+  await run(toktx, ['--t2', '--threads', '4', '--encode', 'etc1s', '--clevel', '2', '--qlevel', '230', '--genmipmap', '--assign_oetf', 'srgb', join(out, `${id}_diff.ktx2`), diffPng]);
+  await run(toktx, ['--t2', '--threads', '4', '--encode', 'uastc', '--uastc_quality', '2', '--uastc_rdo_l', '1.0', '--zcmp', '18', '--genmipmap', '--assign_oetf', 'linear', join(out, `${id}_nor.ktx2`), norPng]);
   // Average colour in linear light (the shader divides by it to get pure detail).
-  const mean = execFileSync('magick', [diffJpg, '-colorspace', 'RGB', '-resize', '1x1!', '-format', '%[fx:r] %[fx:g] %[fx:b]', 'info:']).toString().trim().split(/\s+/).map(Number);
+  const mean = (await run('magick', [diffJpg, '-colorspace', 'RGB', '-resize', '1x1!', '-format', '%[fx:r] %[fx:g] %[fx:b]', 'info:'])).stdout.trim().split(/\s+/).map(Number);
   manifest.sets[id] = { mean: mean.map((v) => Math.round(v * 1000) / 1000), authors: Object.keys(info.authors ?? {}) };
   console.log(`${id}: mean ${manifest.sets[id].mean.join(', ')} · ${manifest.sets[id].authors.join(', ')}`);
-}
+}// Two at a time: each keeps several cores busy.
+const queue = [...SETS];
+await Promise.all([0, 1].map(async () => {
+  while (queue.length) await make(queue.shift());
+}));
+manifest.sets = Object.fromEntries(SETS.map((id) => [id, manifest.sets[id]]));
 writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 1));
 writeFileSync(
   join(out, 'LICENSE.txt'),

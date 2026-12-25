@@ -1,0 +1,23 @@
+@font-face {
+  font-family: 'Roboto';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/roboto-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-weight: 400;
+  // Until it is here an icon is a blank, not its name spelled out.
+  font-display: block;
+  src: url('./fonts/material-symbols-outlined.woff2') format('woff2');
+}
+.material-symbols-outlined {
+  display: inline-block;
+  font: normal 24px/1 'Material Symbols Outlined';
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  direction: ltr;
+  font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+}

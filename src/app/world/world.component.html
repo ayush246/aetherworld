@@ -1,260 +1,87 @@
-<div class="aw-root">
+<main class="aw-root">
   <div class="aw-stage" #stage></div>
 
-  @if (started()) {
-    @let h = hud();
-    <div class="aw-hud" [class.aw-visible]="!!h">
-      @if (h) {
-        <!-- Top-left: universe stats -->
-        <header class="aw-top">
-          <div class="aw-brand">
-            <b>AETHERFALL</b>
-            <span>Observer · universe time {{ h.simTime | clock }}</span>
-          </div>
-          <ul class="aw-stats">
-            <li><b>{{ h.wielders }}</b><span>Wielders</span></li>
-            <li><b>{{ h.citizens }}</b><span>Citizens</span></li>
-            <li [class.aw-alert]="h.hollow > 0"><b>{{ h.hollow }}</b><span>Hollow</span></li>
-            <li><b>{{ h.rifts }}</b><span>Rifts</span></li>
-            <li><b>{{ h.defeated }}</b><span>Purged</span></li>
-          </ul>
-        </header>
-
-        <!-- Left: realms -->
-        <nav class="aw-panel aw-realms" aria-label="Realms">
-          <h2>Realms</h2>
-          @for (r of h.realms; track r.id; let i = $index) {
-            <button type="button" class="aw-realm" [class.aw-attack]="r.underAttack" [style.--c]="r.color" [title]="r.subtitle" (click)="focus(r.id)">
-              @if (i < 10) {
-                <kbd>{{ (i + 1) % 10 }}</kbd>
-              } @else {
-                <span></span>
-              }
-              <span class="aw-rname">
-                <b>{{ r.name }}@if (r.holder; as f) {<span class="material-symbols-outlined aw-holder" [style.color]="f.css" [title]="(f.occupied ? 'Occupied by the ' : 'Held by the ') + f.name">{{ f.occupied ? 'swords' : 'flag' }}</span>}</b>
-                <small class="aw-stores" [title]="r.tribe + (r.status ? ' · ' + r.status : '')">
-                  <span title="Food"><span class="material-symbols-outlined">nutrition</span>{{ r.stores[0] }}</span>
-                  <span title="Wood"><span class="material-symbols-outlined">forest</span>{{ r.stores[1] }}</span>
-                  <span title="Stone"><span class="material-symbols-outlined">landscape</span>{{ r.stores[2] }}</span>
-                  <span title="Aether"><span class="material-symbols-outlined">diamond</span>{{ r.stores[3] }}</span>
-                </small>
-                @if (r.status) {
-                  <small class="aw-rstatus">{{ r.status }}</small>
-                }
-              </span>
-              <span class="aw-rcount" title="Wielders · Citizens · Hollow">
-                <span class="material-symbols-outlined">swords</span>{{ r.wielders }}
-                <span class="material-symbols-outlined">groups</span>{{ r.citizens }}
-                @if (r.hollow > 0) {
-                  <span class="aw-hollow"><span class="material-symbols-outlined">blur_on</span>{{ r.hollow }}</span>
-                }
-              </span>
-            </button>
-          }
-        </nav>
-
-        <!-- Right: chronicle -->
-        <section class="aw-panel aw-feed" aria-label="Chronicle">
-          <h2>Chronicle</h2>
-          <ol>
-            @for (e of h.events; track e.id) {
-              <li [style.--c]="e.color">
-                <span class="material-symbols-outlined">{{ icons[e.kind] }}</span>
-                <p>
-                  {{ e.text }}
-                  <small>{{ e.realm ? e.realm + ' · ' : '' }}{{ e.time | clock }}</small>
-                </p>
-              </li>
-            }
-          </ol>
-        </section>
-
-        <!-- Selected person -->
-        @if (h.selected && !peopleOpen() && !worksOpen() && !powersOpen()) {
-          @let s = h.selected;
-          <aside class="aw-panel aw-card" [style.--c]="s.color">
-            <div class="aw-card-top">
-              <div class="aw-card-head">
-                <b>{{ s.name }}</b>
-                <small>{{ s.title }}</small>
-              </div>
-              <div class="aw-card-nav" role="group" aria-label="Change who you follow">
-                <button type="button" (click)="followStep(-1)" title="Previous person here (←)" aria-label="Previous person">
-                  <span class="material-symbols-outlined">chevron_left</span>
-                </button>
-                <button type="button" (click)="togglePeople()" title="Choose who to follow (P)" aria-label="Choose who to follow">
-                  <span class="material-symbols-outlined">group</span>
-                </button>
-                <button type="button" (click)="followStep(1)" title="Next person here (→)" aria-label="Next person">
-                  <span class="material-symbols-outlined">chevron_right</span>
-                </button>
-              </div>
-            </div>
-            <p class="aw-activity"><span class="material-symbols-outlined">location_on</span>{{ s.realm }} · {{ s.activity }}</p>
-            <div class="aw-meter aw-hp"><i [style.width.%]="s.hp * 100"></i><span>Integrity {{ s.hp | percent: '1.0-0' }}</span></div>
-            @if (s.energy >= 0) {
-              <div class="aw-meter aw-en"><i [style.width.%]="s.energy * 100"></i><span>Aether {{ s.energy | percent: '1.0-0' }}</span></div>
-            }
-            @if (s.hunger > 0.05) {
-              <div class="aw-meter aw-hunger" [class.aw-starving]="s.hunger >= 1"><i [style.width.%]="s.hunger * 100"></i><span>{{ s.hunger >= 1 ? 'Starving' : 'Hunger ' + (s.hunger | percent: '1.0-0') }}</span></div>
-            }
-            <p class="aw-tribe"><span class="material-symbols-outlined">flag</span>{{ s.tribe }}@if (s.band) { · {{ s.band }} }@if (s.carrying) { · carrying {{ s.carrying }} }</p>
-            <ul class="aw-card-stats">
-              <li><b>{{ s.kills }}</b>Hollow purged</li>
-              <li><b>{{ s.wins }}</b>Spars won</li>
-              <li><b>{{ s.traveled }}</b>Journeys</li>
-            </ul>
-            @if (s.weapon) {
-              <p class="aw-weapon"><span class="material-symbols-outlined">auto_fix_high</span>{{ s.weapon }}</p>
-            }
-            @if (h.made.length) {
-              <p class="aw-made">
-                <span class="material-symbols-outlined">construction</span>
-                @for (w of h.made; track w.id) {
-                  <button type="button" (click)="visitWork(w.id)" [title]="'Go and see it · ' + w.effect">{{ w.name }}</button>
-                }
-              </p>
-            }
-            <p class="aw-bio">{{ s.bio }}</p>
-          </aside>
-        }
-
-        <!-- Choose who to follow -->
-        @if (peopleOpen()) {
-          <app-people-picker
-            [load]="loadPeople"
-            [here]="h.selected?.realm ?? null"
-            [followedId]="h.followedId"
-            [(query)]="peopleQuery"
-            [(filter)]="peopleFilter"
-            (follow)="followPerson($event)"
-            (closed)="closePeople()"
-          />
-        }
-
-        <!-- What people have made -->
-        @if (worksOpen()) {
-          <app-works-list [load]="loadWorks" (visit)="visitWork($event)" (closed)="worksOpen.set(false)" />
-        }
-
-        <!-- Factions, ships and wildlife -->
-        @if (powersOpen()) {
-          <app-powers-panel [load]="loadPowers" (visit)="visit($event)" (realm)="focus($event)" (closed)="powersOpen.set(false)" />
-        }
-
-        <!-- Bottom: caption and controls -->
-        <div class="aw-caption" [class.aw-free]="h.mode !== 'director'">
-          <span class="aw-mode">{{ h.mode === 'director' ? 'Director' : h.mode === 'follow' ? 'Following' : 'Free camera' }}</span>
-          <p>{{ h.caption }}</p>
-        </div>
-
-        <div class="aw-controls">
-          <div class="aw-group" role="group" aria-label="Camera">
-            <button type="button" [class.aw-on]="h.mode === 'director'" (click)="director()" title="Cinematic director (Esc)">
-              <span class="material-symbols-outlined">movie</span>Director
-            </button>
-            <button type="button" [class.aw-on]="h.mode === 'free'" (click)="free()" title="Free camera (W A S D to fly, drag to look)">
-              <span class="material-symbols-outlined">360</span>Free
-            </button>
-            <button type="button" [class.aw-on]="h.mode === 'follow'" (click)="followNext()" title="Follow next wielder (F)">
-              <span class="material-symbols-outlined">person_pin_circle</span>Follow
-            </button>
-            <button type="button" [class.aw-on]="peopleOpen()" (click)="togglePeople()" title="Choose who to follow (P)">
-              <span class="material-symbols-outlined">group</span>People
-            </button>
-            <button type="button" [class.aw-on]="worksOpen()" (click)="toggleWorks()" title="See what people have made (C)">
-              <span class="material-symbols-outlined">construction</span>Creations
-            </button>
-            <button type="button" [class.aw-on]="powersOpen()" (click)="togglePowers()" title="Factions, ships and wildlife (O)">
-              <span class="material-symbols-outlined">flag</span>Powers
-            </button>
-          </div>
-          <div class="aw-group" role="group" aria-label="Time">
-            <button type="button" class="aw-icon" [class.aw-on]="h.speed === 0" (click)="togglePause()" [attr.aria-label]="h.speed === 0 ? 'Resume' : 'Pause'">
-              <span class="material-symbols-outlined">{{ h.speed === 0 ? 'play_arrow' : 'pause' }}</span>
-            </button>
-            @for (sp of speeds; track sp) {
-              <button type="button" [class.aw-on]="h.speed === sp" (click)="setSpeed(sp)">{{ sp }}×</button>
-            }
-          </div>
-          <button type="button" class="aw-icon aw-solo" (click)="mute()" [attr.aria-label]="muted() ? 'Unmute' : 'Mute'">
-            <span class="material-symbols-outlined">{{ muted() ? 'volume_off' : 'volume_up' }}</span>
-          </button>
-          <span class="aw-readout">
-            <span class="aw-fps" title="Universe time: residents turn in at night and rifts open more often">{{ h.clock }}</span>
-            <span class="aw-fps" title="How fighters choose moves and abilities">{{ h.tactics }}</span>
-            <span class="aw-fps">{{ h.fps | number: '1.0-0' }} fps</span>
-          </span>
-        </div>
-
-        @if (h.mouseLook) {
-          <div class="aw-reticle" aria-hidden="true"></div>
-        }
-
-        @if (h.speed === 0) {
-          <div class="aw-paused-tag">Time paused</div>
+  @if (!store.started()) {
+    <app-title-screen />
+  } @else {
+    <div class="aw-hud" [class.aw-visible]="store.live() && !hud.hidden()" [inert]="hud.hidden()" [style.--hud-size]="o().size / 100" [style.--hud-glass]="o().glass / 100">
+      <app-top-bar />
+      @if (o().realms) {
+        <app-realm-list />
+      }
+      @if (o().chronicle) {
+        <app-chronicle />
+      }
+      @if (o().map && store.live()) {
+        <!-- Not "on idle": with a world to draw every frame, the browser never is. -->
+        @defer (on immediate) {
+          <app-mini-map />
         }
       }
-    </div>
-  } @else {
-    <div class="aw-title">
-      <div class="aw-title-inner">
-        <p class="aw-kicker">A living digital universe</p>
-        <h1>AETHERFALL</h1>
-        <p class="aw-lore">
-          Eleven realms share one wide world of seas, mountains, rivers and cities, joined by roads and sailing ships. A few souls can summon blades, hammers, pistols
-          and rifles from raw code, and bend storms, minds, runes, machines, shadow, armour, illusion, speed, sound and
-          spirit beasts to their will. Five factions fight over the realms, pirates hunt the sea lanes, wolves hunt
-          the deer, and the Hollow pour from rifts in reality. Nobody is waiting for you. Watch.
-        </p>
-        @if (error(); as err) {
-          <p class="aw-error">The universe failed to compile: {{ err }}</p>
-        } @else if (!ready()) {
-          <div class="aw-progress"><div [style.width.%]="progress() * 100"></div></div>
-          <small class="aw-plabel">{{ progressLabel() }}…</small>
-        } @else {
-          @if (resume(); as r) {
-            <section class="aw-away" aria-label="While you were away">
-              @if (r.away; as a) {
-                <h2>While you were away <small>{{ a.realSeconds | duration }}</small></h2>
-                <ul class="aw-away-stats">
-                  <li><b>{{ a.spars }}</b>Spars</li>
-                  <li><b>{{ a.rifts }}</b>Rifts</li>
-                  <li><b>{{ a.purged }}</b>Hollow purged</li>
-                  <li><b>{{ a.journeys }}</b>Journeys</li>
-                  <li><b>{{ a.derezzed }}</b>Wielders derezzed</li>
-                  <li><b>{{ a.rankUps.length }}</b>Rank-ups</li>
-                </ul>
-                @if (a.highlights.length) {
-                  <ol class="aw-away-list">
-                    @for (e of a.highlights; track $index) {
-                      <li [style.--c]="e.color"><span class="material-symbols-outlined">{{ icons[e.kind] }}</span>{{ e.text }}</li>
-                    }
-                  </ol>
-                }
-                @if (a.realSeconds > a.simSeconds) {
-                  <small class="aw-away-note">History is written for up to {{ a.simSeconds | duration }} of absence.</small>
-                }
-              } @else {
-                <h2>Universe resumed <small>universe time {{ r.simTime | clock }}</small></h2>
-              }
-            </section>
+
+      @switch (store.panel()) {
+        @case ('people') {
+          @defer (on immediate) {
+            <app-people-picker
+              [load]="store.people"
+              [here]="store.selected()?.realm ?? null"
+              [followedId]="store.followedId()"
+              [(query)]="peopleQuery"
+              [(filter)]="peopleFilter"
+              (follow)="followPerson($event)"
+              (closed)="store.panel.set(null)"
+            />
           }
-          <div class="aw-enter-row">
-            <button type="button" class="aw-enter" (click)="enter()">{{ resume() ? 'Return as Observer' : 'Enter as Observer' }}</button>
-            @if (resume()) {
-              <button type="button" class="aw-reset" [class.aw-confirm]="confirmReset()" [disabled]="resetting()" (click)="newUniverse()">
-                {{ resetting() ? 'Unmaking…' : confirmReset() ? 'Erase this universe? Click again' : 'Start a new universe' }}
-              </button>
-            }
-          </div>
         }
-        <ul class="aw-keys aw-keys-compact">
-          @for (k of keys; track k[0]) {
-            <li><kbd>{{ k[0] }}</kbd>{{ k[1] }}</li>
+        @case ('works') {
+          @defer (on immediate) {
+            <app-works-list [load]="store.works" (visit)="store.visitWork($event)" (closed)="store.panel.set(null)" />
           }
-        </ul>
-      </div>
+        }
+        @case ('powers') {
+          @defer (on immediate) {
+            <app-powers-panel [load]="store.powers" (visit)="store.visit($event)" (realm)="store.focusRealm($event)" (closed)="store.panel.set(null)" />
+          }
+        }
+        @case ('options') {
+          @defer (on immediate) {
+            <app-options-panel (closed)="store.panel.set(null)" />
+          }
+        }
+        @case ('sandbox') {
+          @defer (on immediate) {
+            <app-sandbox-panel (closed)="store.panel.set(null)" />
+          }
+        }
+        @case ('keys') {
+          @defer (on immediate) {
+            <app-keys-panel (closed)="store.panel.set(null)" />
+          }
+        }
+        @default {
+          @if (o().card) {
+            <app-person-card />
+          }
+        }
+      }
+
+      @if (o().caption) {
+        <div class="aw-caption" [class.aw-free]="store.mode() !== 'director'">
+          <span class="aw-mode">{{ store.mode() === 'director' ? 'Director' : store.mode() === 'follow' ? 'Following' : 'Free camera' }}</span>
+          <p>{{ store.caption() }}</p>
+        </div>
+      }
+      <app-controls />
+
+      @if (store.mouseLook()) {
+        <div class="aw-reticle" aria-hidden="true"></div>
+      }
+      @if (store.speed() === 0) {
+        <div class="aw-paused-tag">Time paused</div>
+      }
+      @if (!store.saving()) {
+        <div class="aw-paused-tag aw-unsaved" title="A throwaway universe, or the saved one could not be read">Not being saved</div>
+      }
     </div>
   }
-</div>
+</main>

@@ -14,12 +14,13 @@
 import * as THREE from 'three';
 import * as tf from '@tensorflow/tfjs-core';
 import type { Ctx, WorldHandle } from './ctx';
-import type { Realm } from './realm';
-import { Person } from './people';
-import { Hollow, type HollowKind } from './hollow';
-import { Minion } from './minions';
-import { DISCIPLINES } from './powers';
-import { N_PARAMS, ruleParams, isBrainFile, type BrainFile } from './brain';
+import type { Realm } from './land/realm';
+import { Person } from './people/people';
+import { Hollow, type HollowKind } from './hollow/hollow';
+import { Minion } from './powers/minions';
+import { DISCIPLINES } from './powers/powers';
+import { N_PARAMS, ruleParams, isBrainFile, type BrainFile } from './people/brain';
+import type { SavedMinds } from './people/minds';
 
 export interface TrainOptions {
   generations: number;
@@ -56,6 +57,8 @@ interface Job {
   opp: number;
   oppSlot: number;
   pack: HollowKind[];
+  /** Fights with the habits learned by `startLiving`. */
+  lived?: boolean;
 }
 
 interface Live {
@@ -117,6 +120,8 @@ export class Trainer {
   running = false;
   readonly log: GenLog[] = [];
   lastEval: unknown = null;
+  /** What was learned by `startLiving`. */
+  lived: SavedMinds | null = null;
   error: string | null = null;
   private base: Float32Array[];
   private readonly rules: Float32Array[];
@@ -169,7 +174,7 @@ export class Trainer {
     this.stopReq = false;
     this.error = null;
     this.train(o)
-      .catch((e) => (this.error = String(e?.stack ?? e)))
+      .catch((e: unknown) => (this.error = String((e as Error | null)?.stack ?? e)))
       .finally(() => {
         this.running = false;
       });
@@ -182,10 +187,43 @@ export class Trainer {
     this.error = null;
     this.evaluate(opts.episodes ?? 8, opts.speed ?? 24, opts.concurrent ?? 24)
       .then((r) => (this.lastEval = r))
-      .catch((e) => (this.error = String(e?.stack ?? e)))
+      .catch((e: unknown) => (this.error = String((e as Error | null)?.stack ?? e)))
       .finally(() => {
         this.running = false;
       });
+  }
+
+  /**
+   * Live a long time quickly: `spars` spars between everyone, learning from them exactly as the
+   * real universe does (minds.ts). `startEval` then says whether that did any good.
+   */
+  startLiving(spars: number, opts: { speed?: number; concurrent?: number } = {}): void {
+    if (this.running) return;
+    this.running = true;
+    this.error = null;
+    this.live(spars, opts.speed ?? 24, opts.concurrent ?? 24)
+      .catch((e: unknown) => (this.error = String((e as Error | null)?.stack ?? e)))
+      .finally(() => {
+        this.running = false;
+      });
+  }
+
+  private async live(spars: number, speed: number, concurrent: number): Promise<void> {
+    const { sim } = this.ctx;
+    this.prepareWorld(speed);
+    sim.brains.setSlots(this.base);
+    sim.startLearning();
+    const minds = sim.minds!;
+    const jobs: Job[] = Array.from({ length: spars }, () => {
+      const disc = Math.floor(Math.random() * DISCIPLINES.length);
+      const opp = (disc + 1 + Math.floor(Math.random() * (DISCIPLINES.length - 1))) % DISCIPLINES.length;
+      return { kind: 'duel', disc, cand: 0, slot: disc, opp, oppSlot: opp, pack: [] };
+    });
+    await this.runJobs(jobs, concurrent, () => undefined, 'living');
+    this.lived = minds.save();
+    sim.minds = null;
+    for (const p of sim.people) p.habits = null;
+    this.status = 'lived';
   }
 
   // ------------------------------------------------------------ training
@@ -301,21 +339,27 @@ export class Trainer {
     for (let d = 0; d < D; d++) {
       for (let e = 0; e < episodes; e++) {
         jobs.push({ kind: 'duel', disc: d, cand: 0, slot: d, opp: d, oppSlot: D + d, pack: [] });
+        if (this.lived) {
+          // The same opponents with and without what life has taught.
+          const opp = (d + 1 + (e % (D - 1))) % D;
+          for (const lived of [true, false]) jobs.push({ kind: 'duel', disc: d, cand: lived ? 2 : 3, slot: d, opp, oppSlot: opp, pack: [], lived });
+        }
         const pack = TRAIN_PACKS[e % TRAIN_PACKS.length];
         jobs.push({ kind: 'gauntlet', disc: d, cand: 0, slot: d, opp: -1, oppSlot: -1, pack });
         jobs.push({ kind: 'gauntlet', disc: d, cand: 1, slot: D + d, opp: -1, oppSlot: -1, pack });
       }
     }
-    const scores: Score[][] = DISCIPLINES.map(() => [emptyScore(), emptyScore()]);
+    const scores: Score[][] = DISCIPLINES.map(() => [emptyScore(), emptyScore(), emptyScore(), emptyScore()]);
     await this.runJobs(jobs, concurrent, (job, s) => addScore(scores[job.disc][job.cand], job, s), 'eval');
     this.ctx.sim.brains.setSlots(this.base);
     this.status = 'eval done';
     return Object.fromEntries(
       DISCIPLINES.map((dd, d) => {
-        const [L, R] = scores[d];
+        const [L, R, after, before] = scores[d];
         return [
           dd.id,
           {
+            ...(this.lived && { winAfterLiving: round(after.wins / Math.max(1, after.duels)), winBefore: round(before.wins / Math.max(1, before.duels)) }),
             mirrorWin: round(L.wins / Math.max(1, L.duels)),
             learnedGauntlet: round(mean(L.gauntlet)),
             rulesGauntlet: round(mean(R.gauntlet)),
@@ -334,7 +378,7 @@ export class Trainer {
   /** Quiet the world: no rifts, no Hollow, everyone benched, sky camera, high speed. */
   private prepareWorld(speed: number): void {
     const { sim } = this.ctx;
-    (sim as unknown as { riftTimer: number }).riftTimer = 1e12;
+    sim.rifts.timer = 1e12;
     for (const a of [...sim.actors]) if ((a instanceof Hollow || a instanceof Minion) && a.alive) sim.kill(a, null, true);
     if (!this.benchedAll) {
       for (const p of sim.people) p.setBenched(this.ctx, true);
@@ -385,7 +429,11 @@ export class Trainer {
     let timeouts = 0;
     const pool = (d: number) => sim.people.filter((p) => p.kind === 'wielder' && p.discipline === DISCIPLINES[d]);
     const pools = DISCIPLINES.map((_, d) => pool(d));
-    const free = (d: number, not?: Person) => pools[d].find((p) => !used.has(p) && p !== not);
+    // Anyone who is free, so that all get their share of the fights.
+    const free = (d: number, not?: Person) => {
+      const idle = pools[d].filter((p) => !used.has(p) && p !== not);
+      return idle[Math.floor(Math.random() * idle.length)];
+    };
 
     // Record outcomes at the exact moment they happen (the loop below only looks every frame).
     const origEnd = sim.endDuel.bind(sim);
@@ -491,6 +539,7 @@ export class Trainer {
     const at = (x: number, z: number) => new THREE.Vector3(x, r.height(x, z), z);
     a.setBenched(this.ctx, false);
     a.brainSlot = job.slot;
+    if (job.lived) a.habits = Float32Array.from(this.lived!.schools![DISCIPLINES[job.disc].id].habits);
     const live: Live = { job, a, b, hollow: [], start: sim.time, spot, done: false, winner: null, lead: 0, endAt: -1, endHp: 0 };
     if (job.kind === 'duel' && b) {
       b.setBenched(this.ctx, false);
@@ -525,6 +574,7 @@ export class Trainer {
       for (const a of sim.actors) if (a instanceof Minion && a.alive && a.owner === p) sim.kill(a, null, true);
       p.setBenched(this.ctx, true);
       p.brainSlot = DISCIPLINES.indexOf(p.discipline!);
+      if (l.job.lived) p.habits = null;
     }
   }
 }

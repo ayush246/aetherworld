@@ -109,7 +109,7 @@ try {
       wielders,
       names,
       people: { wielders: sim.people.filter((p) => p.kind !== 'citizen').length, citizens: sim.people.filter((p) => p.kind === 'citizen').length },
-      riftsOpened: sim.riftsOpened,
+      riftsOpened: sim.rifts.opened,
       defeated: sim.defeated,
     };
   });

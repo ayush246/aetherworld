@@ -1,17 +1,18 @@
 import type * as THREE from 'three';
-import type { Particles } from './particles';
-import type { Effects } from './effects';
-import type { Sfx } from './audio';
-import type { Projectiles } from './projectiles';
-import type { Labels } from './labels';
+import type { Particles } from './drawing/particles';
+import type { Effects } from './drawing/effects';
+import type { Sfx } from './sound/audio';
+import type { Projectiles } from './powers/projectiles';
+import type { Labels } from './drawing/labels';
 import type { Simulation } from './sim';
-import type { Universe } from './universe';
-import type { Landscape } from './landscape';
+import type { Universe } from './drawing/universe';
+import type { Landscape } from './land/landscape';
 import type { AwaySummary } from './save';
-import type { WorkEntry } from './works';
-import type { Wildlife } from './wildlife';
-import type { Pirates } from './pirates';
-import type { Skyships } from './skyships';
+import type { Kind } from './things/matter';
+import type { WorkEntry } from './society/works';
+import type { Wildlife } from './nature/wildlife';
+import type { Pirates } from './ships/pirates';
+import type { Skyships } from './ships/skyships';
 export type { AwaySummary } from './save';
 
 export interface Ctx {
@@ -38,7 +39,7 @@ export interface Ctx {
   frustum: THREE.Frustum;
 }
 
-export type EventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild';
+export type EventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild' | 'deed';
 
 export interface SimEvent {
   id: number;
@@ -112,6 +113,15 @@ export interface SelectedView {
   hunger: number;
   carrying: string | null;
   band: string | null;
+  /** What is in their hands, what they are like, what they are best at (null: nothing much). */
+  holding: string | null;
+  nature: string;
+  skill: string | null;
+  friends: string[];
+  rivals: string[];
+  /** The latest thing they remember, and the last thing they thought. */
+  memory: string | null;
+  thought: string | null;
 }
 
 /** One row of the people list. */
@@ -145,6 +155,9 @@ export interface HudState {
   mouseLook: boolean;
   caption: string;
   selected: SelectedView | null;
+  /** What the selected person is after, and the fellowship they belong to. */
+  aim: string;
+  fellowship: { name: string; css: string; members: number } | null;
   /** Id of the person being followed, if any. */
   followedId: number | null;
   /** What the selected person has made. */
@@ -154,6 +167,36 @@ export interface HudState {
   clock: string;
   /** Which combat tactics are running, e.g. "Learned tactics · gen 60". */
   tactics: string;
+  /** Where people's thoughts come from: "qwen3.5:4b", or why there are none. */
+  thinking: string;
+  /** What the observer has in hand. */
+  tool: Tool | null;
+}
+
+/** What a click on the world does: puts one of these down, or acts on what is there. */
+export type Tool = Kind | 'fire' | 'water' | 'grab';
+
+/** The world from above, for the map: metres, with the Nexus at 0, 0. */
+export interface MapView {
+  realms: { id: string; name: string; x: number; z: number; r: number }[];
+  /** Width of the square world. */
+  size: number;
+}
+
+/** What moves on the map. */
+export interface MapMarks {
+  camera: { x: number; z: number; /** Radians, clockwise from north (−z). */ heading: number };
+  ships: { key: string; name: string; x: number; z: number; css: string }[];
+  /** Where fighting is going on. */
+  trouble: { x: number; z: number }[];
+}
+
+export interface PerfView {
+  fps: number;
+  /** Processor milliseconds per frame, averaged. */
+  frameMs: number;
+  draws: number;
+  triangles: number;
 }
 
 export interface WorldCallbacks {
@@ -174,6 +217,10 @@ export interface WorldHandle {
   start(): void;
   dispose(): void;
   setSpeed(s: number): void;
+  /** Take up a tool (null: put it away). */
+  setTool(t: Tool | null): void;
+  /** Whether people's thoughts may be asked of the language model. */
+  setThinking(on: boolean): void;
   setMode(m: 'director' | 'free'): void;
   focusRealm(id: string): void;
   followNext(): void;
@@ -192,6 +239,15 @@ export interface WorldHandle {
   /** Fly to a ship, the pirates' cove or a herd ("sea:3", "sky:1", "cove", "wild:arcane:deer"). */
   visit(key: string): boolean;
   toggleMute(): boolean;
+  /** Something hides the whole world: keep it running, but don't draw it. */
+  setCovered(covered: boolean): void;
+  /** False if this universe is not being saved (a throwaway one, or the save could not be read). */
+  readonly saving: boolean;
+  map(): MapView;
+  mapMarks(): MapMarks;
+  /** Colours of an n × n picture of the land seen from above, RGBA, north at the top. */
+  mapImage(n: number): Uint8ClampedArray<ArrayBuffer>;
+  perf(): PerfView;
   /** Forget the saved universe and reload into a fresh one. */
   newUniverse(): Promise<void>;
 }

@@ -6,15 +6,26 @@
  *
  *   npm run soak -- --hours 5 --url http://localhost:4000
  *   npm run soak -- --resume            # continue toward the deadline of the last run
+ *   npm run soak -- --save --serve dist/ui-section --unseen --sim-hours 7 --speed 4 --url http://localhost:4310
+ *
+ * --save       runs the saved universe instead of a throwaway one, and saves it. Back it up first.
+ *              Should the app itself be opened meanwhile (--yield, http://localhost:4300), this
+ *              steps aside until it is closed again: two worlds must never write to one save.
+ * --serve DIR  starts the server of that build, on the port of --url
+ * --unseen     draws nothing: only the simulation runs, which is quick and easy on the machine
+ * --sim-hours  stop after this much universe time instead of --hours of real time
  *
  * Output (tools/reports/soak/):
  *   samples.jsonl   one health sample a minute
  *   errors.jsonl    each distinct error or anomaly, once, with a stack
  *   status.json     latest sample plus totals, rewritten every minute
+ *   life.json       for each start: what people spent their time on, who got stuck where, and the
+ *                   counters the balance tool uses
  *
  * The browser restarts itself if the page crashes or the GPU context is lost.
  * Every few minutes the camera mode, focus and speed are changed, to exercise more code.
  */
+import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +34,8 @@ import puppeteer from 'puppeteer-core';
 const args = parseArgs(process.argv.slice(2));
 const url = String(args.url ?? 'http://localhost:4000').replace(/\/$/, '');
 const speed = Number(args.speed ?? 2);
+const simLimit = args['sim-hours'] ? Number(args['sim-hours']) * 3600 : Infinity;
+const yieldTo = args.save ? String(args.yield ?? 'http://localhost:4300') : null;
 const outDir = args.out ?? join(dirname(fileURLToPath(import.meta.url)), 'reports', 'soak');
 const browserPath =
   args.browser ??
@@ -34,15 +47,17 @@ const stateFile = join(outDir, 'state.json');
 const samplesFile = join(outDir, 'samples.jsonl');
 const errorsFile = join(outDir, 'errors.jsonl');
 const statusFile = join(outDir, 'status.json');
+const lifeFile = join(outDir, 'life.json');
 
 let state;
 if (args.resume && existsSync(stateFile)) {
   state = JSON.parse(readFileSync(stateFile, 'utf8'));
   state.segments++;
 } else {
-  const hours = Number(args.hours ?? 5);
+  const hours = Number(args.hours ?? (simLimit < Infinity ? (simLimit / 3600 / speed) * 3 : 5));
   state = { startedAt: Date.now(), deadline: Date.now() + hours * 3600_000, segments: 1, restarts: 0, simTotal: 0 };
   for (const f of [samplesFile, errorsFile]) writeFileSync(f, '');
+  writeFileSync(lifeFile, '[]');
 }
 writeFileSync(stateFile, JSON.stringify(state, null, 2));
 
@@ -114,7 +129,7 @@ const sampleFn = () => {
   const byRealm = {};
   for (const p of people) byRealm[p.realm.def.id] = (byRealm[p.realm.def.id] ?? 0) + 1;
   // Rifts whose spawn is not yet all defeated, oldest first.
-  const uncleared = (sim.riftHistory ?? []).map((r) => ({
+  const uncleared = (sim.rifts.history ?? []).map((r) => ({
     realm: r.realm.def.id,
     age: Math.round(sim.time - r.log.opened),
     left: r.spawned.filter((h) => h.alive).map((h) => ({
@@ -150,8 +165,8 @@ const sampleFn = () => {
     hollow: sim.hollow.length,
     minions: sim.minions.length,
     actors: sim.actors.length,
-    rifts: sim.rifts.length,
-    riftsOpened: sim.riftsOpened,
+    rifts: sim.rifts.list.length,
+    riftsOpened: sim.rifts.opened,
     defeated: sim.defeated,
     duels: sim.activeDuels(),
     projectiles: ctx.projectiles.list.length,
@@ -213,8 +228,79 @@ const chaos = async (page, realms) => {
   );
 };
 
+// Looks at everyone once a second, inside the page: how they spend their time, and who is going nowhere.
+const watchLife = () => {
+  const life = (window.__life = { states: {}, activities: {}, stuck: {}, looks: 0 });
+  const seen = new Map();
+  const going = /^(Going|Heading|Walking|Bringing|Hauling|Riding|Running|Roaming|Carrying|Fetching|Travelling|Marching|Falling back|Fleeing|Calling)/;
+  const sim = window.__aether.sim;
+  const names = new RegExp([...new Set(sim.people.flatMap((p) => p.name.split(' ')))].filter((n) => n.length > 2).join('|'), 'g');
+  let last = sim.time;
+  setInterval(() => {
+    const dt = sim.time - last;
+    last = sim.time;
+    if (dt <= 0) return;
+    life.looks++;
+    for (const p of sim.people) {
+      if (!p.alive) continue;
+      const s = (life.states[p.kind] ??= {});
+      s[p.state] = (s[p.state] ?? 0) + dt;
+      const act = String(p.activity ?? '').replace(names, 'X').replace(/\d+/g, '#');
+      const a = (life.activities[p.kind] ??= {});
+      a[act] = (a[act] ?? 0) + dt;
+      const was = seen.get(p.id);
+      const moved = !was || Math.hypot(p.pos.x - was.x, p.pos.z - was.z) > 1.5;
+      if (moved || p.hidden || p.held || !going.test(p.activity ?? '')) {
+        seen.set(p.id, { x: p.pos.x, z: p.pos.z, t: sim.time, told: false });
+      } else if (!was.told && sim.time - was.t > 45) {
+        was.told = true;
+        const k = `${p.kind} ${p.state}: ${act}`;
+        const e = (life.stuck[k] ??= { times: 0, where: [] });
+        e.times++;
+        if (e.where.length < 8) e.where.push({ realm: p.realm.def.id, x: +(p.pos.x - p.realm.center.x).toFixed(1), z: +(p.pos.z - p.realm.center.z).toFixed(1), name: p.name, at: Math.round(sim.time) });
+      }
+    }
+  }, 1000);
+};
+const readLife = () => {
+  const sim = window.__aether.sim;
+  const m = sim.minds;
+  return JSON.parse(JSON.stringify({ simTime: sim.time, ...window.__life, stats: sim.stats, wielders: sim.people.filter((p) => p.discipline).map((p) => p.discipline.id), lessons: m?.lessons ?? null }));
+};
+
+const up = (u) => fetch(u, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false);
+let server = null;
+const serve = async () => {
+  if (!args.serve) return;
+  server = spawn(process.execPath, [join(String(args.serve), 'server', 'server.mjs')], { env: { ...process.env, PORT: new URL(url).port, NG_ALLOWED_HOSTS: 'localhost' }, stdio: 'ignore' });
+  for (let i = 0; i < 40 && !(await up(url)); i++) await sleep(250);
+};
+const stopServer = async () => {
+  if (!server) return;
+  const gone = new Promise((r) => server.once('exit', r));
+  server.kill();
+  await gone;
+  server = null;
+};
+/** Wait while the app is open. The server is started afresh afterwards, as it keeps the save in memory. */
+const stepAside = async () => {
+  if (!yieldTo || !(await up(yieldTo))) return false;
+  console.log('\nThe app is open: stepping aside until it is closed.');
+  // Covering the world saves it.
+  await session?.page.evaluate(() => window.__aetherHandle.setCovered(true)).catch(() => {});
+  await sleep(session ? 700 : 0);
+  await browser?.close().catch(() => {});
+  await stopServer();
+  while (await up(yieldTo)) await sleep(5000);
+  await sleep(2000);
+  return true;
+};
+
 let browser = null;
+let session = null;
 const launch = async () => {
+  await stepAside();
+  if (!server) await serve();
   browser = await puppeteer.launch({
     executablePath: browserPath,
     headless: !args.show,
@@ -230,7 +316,7 @@ const launch = async () => {
     logError('crash', e.message);
   });
   await page.evaluateOnNewDocument(hooks);
-  await page.goto(`${url}/?demo&fresh`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+  await page.goto(`${url}/?demo${args.save ? '' : '&fresh'}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
   await page.waitForFunction(() => window.__aetherHandle && window.__aether?.sim?.people?.length && window.__aetherRenderer, {
     timeout: 180_000,
   });
@@ -244,28 +330,53 @@ const launch = async () => {
     };
     requestAnimationFrame(tick);
   }, speed);
+  if (args.save && !(await page.evaluate(() => window.__aetherHandle.saving))) throw new Error('The save could not be read; not running over it.');
+  await page.evaluate(watchLife);
+  if (args.unseen) await page.evaluate(() => window.__aetherHandle.setCovered(true));
+  const simStart = await page.evaluate(() => window.__aether.sim.time);
+  state.launches = (state.launches ?? 0) + 1;
   const realms = await page.evaluate(() => window.__aether.sim.realms.map((r) => r.def.id));
-  return { page, realms, isCrashed: () => crashed };
+  return { page, realms, simStart, isCrashed: () => crashed };
 };
 
 console.log(`Aetherfall soak: until ${new Date(state.deadline).toLocaleString()} at ${speed}× (${url}), segment ${state.segments}`);
-let session = await launch();
+session = await launch();
 let last = null;
 let lastAt = Date.now();
 let nextChaos = Date.now() + 3 * 60_000;
 let segmentSimBase = state.simTotal;
-let segmentSimStart = 0;
+let segmentSimStart = session.simStart;
 let lowFps = 0;
 let stall = 0;
 const hiddenSince = new Map();
 const indoorsSince = new Map();
 
-while (Date.now() < state.deadline) {
-  await sleep(60_000);
+const restart = async () => {
+  session = await launch();
+  segmentSimBase = state.simTotal;
+  segmentSimStart = session.simStart;
+  last = null;
+  hiddenSince.clear();
+  indoorsSince.clear();
+};
+
+while (Date.now() < state.deadline && state.simTotal < simLimit) {
+  let aside = false;
+  for (let i = 0; i < 12 && !aside; i++) {
+    await sleep(5000);
+    aside = await stepAside();
+  }
+  if (aside) {
+    await restart();
+    continue;
+  }
   let s;
   try {
     if (session.isCrashed()) throw new Error('page crashed');
     s = await session.page.evaluate(sampleFn);
+    const lives = JSON.parse(readFileSync(lifeFile, 'utf8'));
+    lives[state.launches - 1] = await session.page.evaluate(readLife);
+    writeFileSync(lifeFile, JSON.stringify(lives));
     const m = await session.page.metrics();
     s.heapMB = Math.round(m.JSHeapUsedSize / 1048576);
   } catch (e) {
@@ -274,12 +385,7 @@ while (Date.now() < state.deadline) {
     try {
       await browser.close();
     } catch {}
-    session = await launch();
-    segmentSimBase = state.simTotal;
-    segmentSimStart = 0;
-    last = null;
-    hiddenSince.clear();
-    indoorsSince.clear();
+    await restart();
     continue;
   }
   const now = Date.now();
@@ -295,11 +401,12 @@ while (Date.now() < state.deadline) {
     if (!s.hidden.includes(id)) hiddenSince.delete(id);
     else if (s.simTime - t > 300) logError('anomaly', `Actor #${id} has been in transit (hidden) for over 5 sim minutes`, { simTime: s.simTime, info: s.hiddenInfo?.[id] });
   }
-  // Residents sleep and shelter indoors; only a much longer stay is suspicious.
+  // Residents sleep and shelter indoors, and are only looked in on once a minute: they may well
+  // have been out in between. Only a much longer stay is suspicious.
   for (const id of s.indoors ?? []) if (!indoorsSince.has(id)) indoorsSince.set(id, s.simTime);
   for (const [id, t] of indoorsSince) {
     if (!(s.indoors ?? []).includes(id)) indoorsSince.delete(id);
-    else if (s.simTime - t > 900) logError('anomaly', `Actor #${id} has been indoors for over 15 sim minutes`, { simTime: s.simTime });
+    else if (s.simTime - t > 3600) logError('anomaly', `Actor #${id} has been indoors for over 60 sim minutes`, { simTime: s.simTime });
   }
   if (last && s.speed > 0 && last.speed > 0 && s.simTime - last.simTime < 1) {
     if (++stall >= 2) logError('anomaly', 'Simulation clock is not advancing', { simTime: s.simTime });
@@ -344,7 +451,7 @@ while (Date.now() < state.deadline) {
   last = s;
   lastAt = now;
 
-  if (now > nextChaos) {
+  if (!args.unseen && now > nextChaos) {
     nextChaos = now + (2 + Math.random() * 4) * 60_000;
     try {
       await chaos(session.page, session.realms);
@@ -355,7 +462,12 @@ while (Date.now() < state.deadline) {
 }
 
 console.log(`\nSoak finished: ${(state.simTotal / 3600).toFixed(2)} sim hours, ${seen.size} distinct errors, ${state.restarts} restarts.`);
+if (args.save) {
+  await session.page.evaluate(() => window.__aetherHandle.setCovered(true));
+  await sleep(1500);
+}
 await browser.close();
+await stopServer();
 process.exit(0);
 
 function parseArgs(argv) {

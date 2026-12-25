@@ -1,15 +1,35 @@
 {
  "source": "Poly Haven (polyhaven.com), CC0 1.0",
- "res": "1k",
+ "res": "2k",
  "sets": {
-  "metal_plate": {
+  "hexagonal_concrete_paving": {
    "mean": [
-    0.05,
-    0.034,
-    0.013
+    0.411,
+    0.336,
+    0.243
+   ],
+   "authors": [
+    "Stephan Seeliger"
+   ]
+  },
+  "asphalt_02": {
+   "mean": [
+    0.116,
+    0.114,
+    0.101
    ],
    "authors": [
     "Rob Tuytel"
+   ]
+  },
+  "rocky_terrain_02": {
+   "mean": [
+    0.084,
+    0.079,
+    0.014
+   ],
+   "authors": [
+    "Amal Kumar"
    ]
   },
   "dark_rock": {
@@ -34,9 +54,9 @@
   },
   "burned_ground_01": {
    "mean": [
-    0.153,
-    0.114,
-    0.081
+    0.162,
+    0.121,
+    0.086
    ],
    "authors": [
     "Rob Tuytel"
@@ -44,9 +64,9 @@
   },
   "dry_ground_01": {
    "mean": [
-    0.238,
-    0.2,
-    0.147
+    0.242,
+    0.203,
+    0.149
    ],
    "authors": [
     "Rob Tuytel"
@@ -54,9 +74,9 @@
   },
   "marble_rock_01": {
    "mean": [
-    0.334,
-    0.275,
-    0.21
+    0.335,
+    0.276,
+    0.211
    ],
    "authors": [
     "Amal Kumar"
@@ -64,9 +84,9 @@
   },
   "leafy_grass": {
    "mean": [
-    0.319,
-    0.236,
-    0.106
+    0.323,
+    0.238,
+    0.108
    ],
    "authors": [
     "Charlotte Baglioni"
@@ -74,9 +94,9 @@
   },
   "mossy_rock": {
    "mean": [
-    0.163,
-    0.155,
-    0.102
+    0.165,
+    0.158,
+    0.104
    ],
    "authors": [
     "Rob Tuytel"
@@ -84,29 +104,29 @@
   },
   "gravel_ground_01": {
    "mean": [
-    0.299,
-    0.237,
-    0.152
+    0.303,
+    0.242,
+    0.157
    ],
    "authors": [
     "Rob Tuytel"
    ]
   },
-  "rock_face": {
+  "rock_face_03": {
    "mean": [
-    0.121,
-    0.061,
-    0.032
+    0.236,
+    0.148,
+    0.086
    ],
    "authors": [
-    "Greg Zaal",
-    "Dario Barresi"
+    "Dario Barresi",
+    "Rico Cilliers"
    ]
   },
   "sand_01": {
    "mean": [
-    0.381,
-    0.305,
+    0.382,
+    0.306,
     0.162
    ],
    "authors": [
@@ -125,9 +145,9 @@
   },
   "medieval_blocks_02": {
    "mean": [
-    0.431,
-    0.262,
-    0.163
+    0.432,
+    0.263,
+    0.164
    ],
    "authors": [
     "Rob Tuytel"
@@ -156,9 +176,9 @@
   },
   "roof_slates_02": {
    "mean": [
-    0.298,
-    0.254,
-    0.194
+    0.3,
+    0.256,
+    0.196
    ],
    "authors": [
     "Rob Tuytel"
@@ -166,9 +186,19 @@
   },
   "bark_brown_02": {
    "mean": [
-    0.124,
-    0.101,
-    0.059
+    0.126,
+    0.103,
+    0.061
+   ],
+   "authors": [
+    "Rob Tuytel"
+   ]
+  },
+  "metal_plate": {
+   "mean": [
+    0.05,
+    0.034,
+    0.013
    ],
    "authors": [
     "Rob Tuytel"

@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import type { WorkEntry } from '../engine/works';
+import type { WorkEntry } from '../engine/society/works';
 import { catchUp, type UniverseSave } from '../engine/save';
 import { WorksListComponent } from './works-list.component';
 

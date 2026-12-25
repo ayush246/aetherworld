@@ -1,9 +1,9 @@
 /** What the powers panel shows (factions, wars, ships, wildlife), and flying to any of it. */
 import type { Ctx, PowersView, VesselView } from './ctx';
 import type { Director } from './director';
-import { SPECIES, type SpeciesId } from './ecology';
-import { factionById, FACTIONS } from './factions';
-import type { Ship } from './pirates';
+import { SPECIES, type SpeciesId } from './nature/ecology';
+import { factionById, FACTIONS } from './society/factions';
+import type { Ship } from './ships/pirates';
 
 const PIRATE = '#ff8a5a';
 
@@ -11,7 +11,7 @@ export function powersView(ctx: Ctx): PowersView {
   const { sim } = ctx;
   const { society } = sim;
   const f = society.factions;
-  const share = f.shares((r) => society.strength(r));
+  const share = f.shares((r) => society.campaigns.strength(r));
   const named = (id: string) => factionById(id)!;
   const ships = ctx.pirates?.ships ?? [];
   const vessel = (s: Ship): VesselView => ({ key: `sea:${ships.indexOf(s)}`, name: s.name, under: s.captain, css: s.navy?.css ?? PIRATE, activity: s.activity, hull: Math.max(0, s.hull) });

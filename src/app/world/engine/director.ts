@@ -1,11 +1,13 @@
+/** The camera: finds what is worth watching and films it, or goes where the observer takes it. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Ctx } from './ctx';
 import type { Actor } from './actor';
-import type { Realm } from './realm';
-import { Person } from './people';
-import type { Vista } from './landscape';
+import type { Realm } from './land/realm';
+import { Person } from './people/people';
+import type { Vista } from './land/landscape';
 import type { Hotspot } from './sim';
+import { pick } from './maths';
 
 type ShotKind = 'establish' | 'universe' | 'action' | 'chase' | 'portrait' | 'street' | 'vista';
 export type CamMode = 'director' | 'free' | 'follow';
@@ -28,7 +30,6 @@ interface Shot {
 }
 
 const ease = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
-const pick = <T>(a: T[]): T => a[Math.floor(Math.random() * a.length)];
 
 export class Director {
   mode: CamMode = 'director';
@@ -110,9 +111,12 @@ export class Director {
 
   private static readonly MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight']);
 
+  /** Something lies over the world and has the keyboard to itself. */
+  deaf = false;
+
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (!Director.MOVE_KEYS.has(e.code)) return;
+    if (this.deaf || !Director.MOVE_KEYS.has(e.code)) return;
     this.keys.add(e.code);
     // Any movement key takes the camera out of director / follow and captures the mouse.
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.repeat) return;
@@ -178,8 +182,16 @@ export class Director {
 
   private onContext = (e: Event) => e.preventDefault();
 
+  /** What a click does while the observer has a tool in hand (world.ts). */
+  onTool: ((x: number, y: number) => void) | null = null;
+
   private onDown = (e: PointerEvent) => {
     if (this.mouseLocked) {
+      if (this.onTool && e.button === 0) {
+        const box = this.dom.getBoundingClientRect();
+        this.onTool(box.left + box.width / 2, box.top + box.height / 2);
+        return;
+      }
       // Click while looking: follow whoever is under the centre dot.
       if (e.button === 0) {
         const rect = this.dom.getBoundingClientRect();
@@ -224,6 +236,10 @@ export class Director {
     const d = this.down;
     this.down = null;
     if (!d || d.moved || e.button !== 0) return;
+    if (this.onTool) {
+      this.onTool(e.clientX, e.clientY);
+      return;
+    }
     // In free mode only a click right on someone follows them; anything else captures the mouse.
     const p = this.pickPerson(e.clientX, e.clientY, this.mode === 'free' ? 16 : 40);
     if (p) this.follow(p);
@@ -342,7 +358,7 @@ export class Director {
   /** Follow a person by id (from the people list). */
   followId(id: number): boolean {
     const p = this.ctx.sim.people.find((q) => q.id === id);
-    if (!p || !p.alive) return false;
+    if (!p?.alive) return false;
     this.follow(p);
     return true;
   }
@@ -443,7 +459,7 @@ export class Director {
     if (hot && hot.weight > 3 && Math.random() < 0.8) {
       const s = base('action', 9 + Math.random() * 5);
       s.spot = hot;
-      s.actor = hot.actor && hot.actor.alive ? hot.actor : null;
+      s.actor = hot.actor?.alive ? hot.actor : null;
       s.realm = hot.realm;
       s.score = hot.weight;
       s.dist = hot.view?.dist ?? 16 + Math.random() * 10;
@@ -721,7 +737,7 @@ export class Director {
     const cam = this.ctx.camera;
     const p = this.followed;
     if (this.mode === 'follow') {
-      if (!p || !p.alive) {
+      if (!p?.alive) {
         if (p && !p.alive) this.caption = `${p.name} was derezzed`;
         this.setMode('free');
         return;

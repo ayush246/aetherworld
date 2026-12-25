@@ -3,9 +3,10 @@
  * Pure TypeScript with no DOM or three.js imports, so the Node server can import it too.
  */
 
-import type { SavedMinds } from './minds';
+import type { SavedMinds } from './people/minds';
+import type { SavedWill } from './will/will';
 
-export type SaveEventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild';
+export type SaveEventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild' | 'deed';
 
 export interface SavedEvent {
   time: number;
@@ -39,6 +40,8 @@ export interface SavedPerson {
   losses: number;
   kills: number;
   traveled: number;
+  /** What they are like, whom they care about, what they remember (will.ts). Absent in older saves. */
+  will?: SavedWill;
 }
 
 /** The part of a work (works.ts) that history can change while the universe is closed. */
@@ -80,6 +83,9 @@ export interface UniverseSave {
   pirates?: unknown;
   /** What the fighters have learned from life in this universe (minds.ts). Absent in older saves. */
   minds?: SavedMinds;
+  /** Loose things (things.ts) and the fellowships people have founded (deeds.ts). Absent in older saves. */
+  things?: unknown[];
+  fellowships?: { name: string; css: string; founder: string; realm: string; members: string[] }[];
 }
 
 export interface AwaySummary {
@@ -99,7 +105,7 @@ export interface AwaySummary {
 }
 
 /** History is generated for at most this much time away. */
-export const MAX_AWAY_SECONDS = 4 * 60 * 60;
+const MAX_AWAY_SECONDS = 4 * 60 * 60;
 /** Shorter absences are not worth a summary. */
 export const MIN_AWAY_SECONDS = 60;
 

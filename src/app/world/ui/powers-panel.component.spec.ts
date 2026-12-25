@@ -18,7 +18,7 @@ describe('PowersPanelComponent', () => {
     fixture.componentRef.setInput('load', () => v);
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
-    const button = (text: string) => [...el.querySelectorAll('button')].find((b) => b.textContent!.includes(text))!;
+    const button = (text: string) => [...el.querySelectorAll('button')].find((b) => b.textContent.includes(text))!;
     const show = async (tab: string) => {
       button(tab).click();
       await fixture.whenStable();

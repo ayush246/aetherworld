@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { Ctx } from './ctx';
-import type { Realm } from './realm';
-import { SEA } from './land';
-import { findRoute, type Waypoint } from './pathfind';
+import type { Realm } from './land/realm';
+import { SEA } from './land/land';
+import { findRoute, type Waypoint } from './land/pathfind';
 
 export type Team = 'people' | 'hollow';
 
@@ -50,7 +50,7 @@ export abstract class Actor {
   airborne = false;
   flung = false;
   /** How far a flung body has tipped over (radians). */
-  protected tumble = 0;
+  tumble = 0;
   /** Controlled by a power (telekinesis, mind crush); AI and physics paused. */
   held = false;
   /** Travelling between realms; invisible and untouchable. */
@@ -222,7 +222,7 @@ export abstract class Actor {
       this.watchD = dist;
     }
     if (this.wayShort && !this.way.length) return true;
-    let next = this.way[0];
+    const next = this.way[0];
     const d = next ? Math.hypot(next.x - this.pos.x, next.z - this.pos.z) : dist;
     this.watchT += dt;
     if (this.watchT > 2) {
@@ -230,10 +230,20 @@ export abstract class Actor {
       this.watchT = 0;
       this.watchD = d;
       if (stuck && this.slow <= 0) {
+        // Walled in: nothing for it but to climb out.
+        const { reach } = this.realm;
+        const climb = () => {
+          const out = reach.nearest(this.pos.x, this.pos.z);
+          if (out) this.pos.set(out.x, this.realm.height(out.x, out.z), out.z);
+          this.watchD = Infinity;
+          return !!out;
+        };
+        if (!reach.has(this.pos.x, this.pos.z) && climb()) return true;
         const route = findRoute(this.realm.obstacles, this.pos, target, this.radius, (x, z) => this.realm.contains(x, z, 2));
+        // No way to somewhere that can be reached: it is this spot that is closed in.
+        if ((!route || route.short) && reach.has(target.x, target.z) && !this.realm.obstacles.blocked(target.x, target.z, this.radius) && climb()) return true;
         this.way = route?.points ?? [];
         this.wayShort = !!route?.short;
-        next = this.way[0];
         this.watchD = Infinity;
         // Nothing to be done: don't search again at once.
         if (!route) this.watchT = -8;

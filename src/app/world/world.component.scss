@@ -507,6 +507,23 @@ kbd {
     background: var(--c);
     box-shadow: 0 0 6px var(--c);
   }
+  // Places: an icon in place of the dot, and what is on in the realm's colour.
+  &.aw-places button {
+    grid-template-columns: 24px 1fr;
+    .material-symbols-outlined {
+      grid-row: span 2;
+      align-self: center;
+      font-size: 18px;
+      color: var(--c);
+    }
+    small {
+      margin-left: 6px;
+      opacity: 0.6;
+    }
+    .aw-live {
+      color: var(--c);
+    }
+  }
   .aw-pname {
     display: flex;
     align-items: baseline;
@@ -709,7 +726,8 @@ kbd {
 }
 
 .aw-activity,
-.aw-weapon {
+.aw-weapon,
+.aw-fame {
   display: flex;
   align-items: center;
   gap: 6px;

@@ -1,30 +1,17 @@
 /**
- * Weather and ambience (three.quarks particles).
+ * Weather and ambience.
  *
  * Every realm has its own sky: rain and thunderstorms over the grove and the citadel, snow
  * on Shatterpeak, ash and rising embers in the Ember Wastes, sandstorms on the Mirage,
  * drifting petals in the Mindscape, data sparks on the Circuit, fireflies after dark. The
  * weather is a pure function of universe time (no save needed): each realm rolls a new
- * spell every few minutes, fading in and out. Only the realm the camera is in emits, from
- * a box that follows the camera, so the cost stays small wherever you look.
+ * spell every few minutes, fading in and out.
+ *
+ * What falls fills a box around the camera. Every flake has its own place and way of going, and
+ * comes back in on the other side when it leaves the box, so the graphics card can work out where
+ * they all are from the time alone.
  */
 import * as THREE from 'three';
-import {
-  ApplyForce,
-  BatchedRenderer,
-  ColorOverLife,
-  ConstantColor,
-  ConstantValue,
-  Gradient,
-  IntervalValue,
-  Noise,
-  ParticleSystem,
-  RectangleEmitter,
-  RenderMode,
-  Vector3 as QV3,
-  Vector4 as QV4,
-} from 'three.quarks';
-import type { Behavior, Particle } from 'three.quarks';
 import type { Realm } from '../land/realm';
 import { wind } from './wind';
 
@@ -102,64 +89,100 @@ function dotTexture(light: boolean): THREE.Texture {
   return t;
 }
 
-/**
- * A thin box for streaks (rain, blown sand, sparks). Long along local Z: mesh particles take
- * the emitter's rotation, and every emitter is turned so its +Z is the direction of travel.
- */
-function streak(w: number, len: number): THREE.BufferGeometry {
-  return new THREE.BoxGeometry(w, w, len);
+/** One kind of thing in the air. */
+interface Fall {
+  /** How many at full strength. */
+  count: number;
+  /** The box they fill (metres), and how far above the camera its middle is. */
+  box: readonly [number, number, number];
+  lift: number;
+  /** Where they go (metres a second), and how much that differs between them. */
+  go: readonly [number, number, number];
+  differ: number;
+  /** How far they waver from their line. */
+  waver: number;
+  size: readonly [number, number];
+  color: readonly [number, number, number, number];
+  /** Streaks along the way they go: [width, length] for size 1. Others are round. */
+  streak?: readonly [number, number];
+  light?: boolean;
 }
 
-/** Fade in, hold, fade out. */
-const fadeInOut = () => new Gradient([[new QV3(1, 1, 1), 0], [new QV3(1, 1, 1), 1]], [[0, 0], [1, 0.15], [1, 0.75], [0, 1]]);
-
-/**
- * Gives each new particle its velocity directly (base + random jitter, world space): the
- * emitter shapes only decide where particles start, not which way they go.
- */
-class Drift implements Behavior {
-  type = 'Drift';
-  constructor(private readonly v: readonly [number, number, number], private readonly jitter: number) {}
-  initialize(p: Particle): void {
-    const j = this.jitter;
-    p.velocity.set(this.v[0] + (Math.random() - 0.5) * j * 2, this.v[1] + (Math.random() - 0.5) * j, this.v[2] + (Math.random() - 0.5) * j * 2);
-  }
-  update(): void {}
-  frameUpdate(): void {}
-  toJSON(): unknown {
-    return { type: this.type };
-  }
-  clone(): Behavior {
-    return new Drift(this.v, this.jitter);
-  }
-  reset(): void {}
-}
-
-/** How each layer moves: base velocity and jitter. */
-const DRIFT: Record<Layer, [readonly [number, number, number], number]> = {
-  rain: [[2, -30, 0.8], 4],
-  snow: [[0.8, -2.6, 0.3], 0.8],
-  ash: [[0.5, -1.4, 0.2], 0.5],
-  embers: [[0, 1, 0], 0.6],
-  petals: [[1, -1, 0.4], 0.6],
-  sand: [[14, 0.3, 1], 3],
-  sparks: [[0, 3.5, 0], 2],
-  fireflies: [[0, 0.1, 0], 0.4],
-  motes: [[0, 0.25, 0], 0.3],
+const FALLS: Record<Layer, Fall> = {
+  rain: { count: 3600, box: [80, 44, 80], lift: 6, go: [2, -30, 0.8], differ: 4, waver: 0, size: [0.8, 1.2], color: [0.7, 0.8, 1, 0.38], streak: [0.018, 1.1] },
+  snow: { count: 6500, box: [80, 36, 80], lift: 5, go: [0.8, -2.6, 0.3], differ: 0.8, waver: 0.5, size: [0.12, 0.26], color: [1, 1, 1, 0.85] },
+  ash: { count: 3700, box: [70, 32, 70], lift: 5, go: [0.5, -1.4, 0.2], differ: 0.5, waver: 0.4, size: [0.1, 0.22], color: [0.22, 0.2, 0.2, 0.9] },
+  embers: { count: 720, box: [60, 24, 60], lift: 4, go: [0.3, 2.6, 0], differ: 1.2, waver: 0.8, size: [0.08, 0.15], color: [3, 1.1, 0.3, 1], light: true },
+  petals: { count: 1250, box: [60, 28, 60], lift: 4, go: [2.6, -1.2, 0.9], differ: 0.8, waver: 0.8, size: [0.28, 0.45], color: [1.2, 0.55, 1.05, 0.95] },
+  sand: { count: 7000, box: [80, 14, 70], lift: 2, go: [16, 0.3, 1], differ: 3, waver: 0.5, size: [0.6, 1.1], color: [0.85, 0.7, 0.45, 0.45], streak: [0.02, 0.6] },
+  sparks: { count: 220, box: [60, 20, 60], lift: 3, go: [0, 4.5, 0], differ: 2, waver: 0, size: [0.6, 1], color: [1.3, 2.4, 0.4, 1], streak: [0.035, 0.5], light: true },
+  fireflies: { count: 310, box: [60, 12, 60], lift: 0, go: [0, 0.15, 0], differ: 0.4, waver: 1.2, size: [0.22, 0.34], color: [3.2, 5.2, 1.2, 1], light: true },
+  motes: { count: 480, box: [60, 16, 60], lift: 1, go: [0, 0.4, 0], differ: 0.3, waver: 0.6, size: [0.12, 0.22], color: [1.8, 1.4, 3.2, 0.8], light: true },
 };
 
+/** Everything in the air repeats itself after this many seconds, which nobody will ever notice. */
+const ROUND = 600;
+
+const FALL_VERTEX = `
+attribute vec4 seed;
+uniform vec3 uBox, uGo;
+uniform vec4 uKind; // lift, differ, waver, streak width (0: round)
+uniform vec3 uSize; // least, most, streak length
+uniform float uPhase;
+varying vec2 vAt;
+varying float vFade;
+#include <fog_pars_vertex>
+void main() {
+  // Whole trips through the box in one round, so that the round has no seam (and no big numbers).
+  vec3 way = uGo + (fract(seed.yzx * 7.13 + seed.w) - 0.5) * uKind.y * vec3(2.0, 1.0, 2.0);
+  vec3 trips = floor(way * ${ROUND.toFixed(1)} / uBox + 0.5);
+  vec3 middle = cameraPosition + vec3(0.0, uKind.x, 0.0);
+  vec3 at = fract(seed.xyz + fract(trips * uPhase) - fract(middle / uBox));
+  vec3 rim = 1.0 - abs(at * 2.0 - 1.0);
+  vFade = smoothstep(0.0, 0.16, min(rim.x, min(rim.y, rim.z)));
+  vec3 p = middle + (at - 0.5) * uBox;
+  p += uKind.z * sin(6.2831853 * (floor(vec3(70.0, 50.0, 90.0) * (0.6 + seed.wxy)) * uPhase + seed.zwx));
+  float size = mix(uSize.x, uSize.y, seed.w);
+  vAt = position.xy;
+  vec4 mvPosition = viewMatrix * vec4(p, 1.0);
+  if (uKind.w > 0.0) {
+    vec3 along = normalize((viewMatrix * vec4(way, 0.0)).xyz);
+    vec3 side = normalize(cross(along, mvPosition.xyz));
+    mvPosition.xyz += side * position.x * 2.0 * uKind.w * size + along * position.y * uSize.z * size;
+  } else mvPosition.xy += position.xy * size;
+  // Nothing hits the lens.
+  vFade *= smoothstep(1.0, 7.0, -mvPosition.z);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+
+const FALL_FRAGMENT = `
+uniform vec4 uColor;
+uniform sampler2D uDot;
+uniform vec4 uKind;
+varying vec2 vAt;
+varying float vFade;
+#include <common>
+#include <fog_pars_fragment>
+void main() {
+  float a = uKind.w > 0.0 ? 1.0 - smoothstep(0.2, 0.5, abs(vAt.x)) : texture2D(uDot, vAt + 0.5).a;
+  gl_FragColor = vec4(uColor.rgb, uColor.a * a * vFade);
+  #ifdef LIGHT
+    // Light adds to what is behind it, so mist only dims it.
+    #ifdef USE_FOG
+      gl_FragColor.a *= exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+    #endif
+  #else
+    #include <fog_fragment>
+  #endif
+}`;
+
 interface LayerSys {
-  sys: ParticleSystem;
-  /** Particles per second at full intensity. */
-  rate: number;
-  /** Emitter offset from the camera. */
-  offset: THREE.Vector3;
-  rateGen: ConstantValue;
+  mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   level: number;
 }
 
 export class Weather {
-  readonly batch = new BatchedRenderer();
   private readonly layers = new Map<Layer, LayerSys>();
   private readonly tex = dotTexture(false);
   private readonly lightTex = dotTexture(true);
@@ -181,9 +204,9 @@ export class Weather {
   private nextBolt = 4;
   private thunderCb: ((dist: number) => void) | null = null;
 
-  constructor(private readonly scene: THREE.Scene) {
-    scene.add(this.batch);
-  }
+  private readonly phase = { value: 0 };
+
+  constructor(private readonly scene: THREE.Scene) {}
 
   /** Called on a lightning strike with the distance to it (for the sound). */
   onThunder(cb: (dist: number) => void): void {
@@ -238,7 +261,8 @@ export class Weather {
       this.label = k > 0.5 ? spell.name : spell === CLEAR || k < 0.15 ? 'Clear' : `${spell.name} (passing)`;
     }
     wind.target = windT;
-    // Ease the fog and the particle rates so walking between realms is smooth.
+    this.phase.value = (this.phase.value + dt / ROUND) % 1;
+    // Ease the fog and how much falls, so walking between realms is smooth.
     this.fog += (fogT - this.fog) * Math.min(1, dt * 0.5);
     if (scene.fog instanceof THREE.FogExp2) {
       // The air is thinner higher up, so a view from the sky takes in the whole land.
@@ -252,8 +276,8 @@ export class Weather {
       s ??= this.make(l);
       s.level += (want - s.level) * Math.min(1, dt * 0.8);
       if (s.level < 0.01 && want === 0) s.level = 0;
-      s.rateGen.value = s.rate * s.level;
-      s.sys.emitter.position.copy(camera.position).add(s.offset);
+      s.mesh.geometry.instanceCount = Math.round(FALLS[l].count * s.level);
+      s.mesh.visible = s.level > 0;
     }
     // Lightning: random strikes, a flash, and thunder a moment later.
     this.flash = Math.max(0, this.flash - dt * 4);
@@ -267,7 +291,6 @@ export class Weather {
         if (cb) setTimeout(() => cb(dist), Math.min(2500, dist * 3));
       }
     }
-    this.batch.update(dt);
   }
 
   /** Make every kind of weather now, so the first snow or rain doesn't stop to build its shader. */
@@ -276,173 +299,48 @@ export class Weather {
   }
 
   private make(l: Layer): LayerSys {
-    const additive = l === 'embers' || l === 'sparks' || l === 'fireflies' || l === 'motes';
-    const mat = new THREE.MeshBasicMaterial({
-      map: additive ? this.lightTex : this.tex,
+    const f = FALLS[l];
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.setAttribute('seed', new THREE.InstancedBufferAttribute(Float32Array.from({ length: f.count * 4 }, () => Math.random()), 4));
+    geo.instanceCount = 0;
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: FALL_VERTEX,
+      fragmentShader: FALL_FRAGMENT,
+      defines: f.light ? { LIGHT: '' } : {},
+      uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+        uBox: { value: new THREE.Vector3(...f.box) },
+        uGo: { value: new THREE.Vector3(...f.go) },
+        uKind: { value: new THREE.Vector4(f.lift, f.differ, f.waver, f.streak?.[0] ?? 0) },
+        uSize: { value: new THREE.Vector3(f.size[0], f.size[1], f.streak?.[1] ?? 1) },
+        uColor: { value: new THREE.Vector4(...f.color) },
+        uDot: { value: f.light ? this.lightTex : this.tex },
+      },
       transparent: true,
       depthWrite: false,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      color: 0xffffff,
+      side: THREE.DoubleSide,
+      fog: true,
+      blending: f.light ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
-    const col = (r: number, g: number, b: number, a = 1) => new ConstantColor(new QV4(r, g, b, a));
-    const rateGen = new ConstantValue(0);
-    const offset = new THREE.Vector3(0, 0, 0);
-    let p: ConstructorParameters<typeof ParticleSystem>[0];
-    let rate = 100;
-    const box = (w: number, speed: [number, number], h = w) => new RectangleEmitter({ width: w, height: h, speed: new IntervalValue(speed[0], speed[1]) });
-    switch (l) {
-      case 'rain':
-        rate = 2600;
-        offset.set(0, 22, 0);
-        p = {
-          shape: box(80, [26, 34]),
-          startLife: new IntervalValue(1.1, 1.6),
-          startSpeed: new IntervalValue(26, 34),
-          startSize: new IntervalValue(0.8, 1.2),
-          startColor: col(0.7, 0.8, 1, 0.45),
-          renderMode: RenderMode.Mesh,
-          instancingGeometry: streak(0.025, 1.3),
-          material: mat,
-          behaviors: [],
-        };
-        break;
-      case 'snow':
-        rate = 900;
-        offset.set(0, 16, 0);
-        p = {
-          shape: box(80, [2, 3.5]),
-          startLife: new IntervalValue(6, 9),
-          startSpeed: new IntervalValue(2, 3.5),
-          startSize: new IntervalValue(0.22, 0.42),
-          startColor: col(1, 1, 1, 0.95),
-          material: mat,
-          behaviors: [new Noise(new ConstantValue(0.4), new ConstantValue(1.2)), new ColorOverLife(fadeInOut())],
-        };
-        break;
-      case 'ash':
-        rate = 500;
-        offset.set(0, 14, 0);
-        p = {
-          shape: box(70, [1, 2.2]),
-          startLife: new IntervalValue(6, 9),
-          startSpeed: new IntervalValue(1, 2.2),
-          startSize: new IntervalValue(0.16, 0.32),
-          startColor: col(0.22, 0.2, 0.2, 0.9),
-          material: mat,
-          behaviors: [new Noise(new ConstantValue(0.3), new ConstantValue(0.8)), new ColorOverLife(fadeInOut())],
-        };
-        break;
-      case 'embers':
-        rate = 160;
-        offset.set(0, -6, 0);
-        p = {
-          shape: box(60, [0.6, 1.6]),
-          startLife: new IntervalValue(3, 6),
-          startSpeed: new IntervalValue(0.6, 1.6),
-          startSize: new IntervalValue(0.08, 0.15),
-          startColor: col(3, 1.1, 0.3, 1),
-          material: mat,
-          behaviors: [
-            new ApplyForce(new QV3(0, 1, 0), new ConstantValue(1.2)),
-            new Noise(new ConstantValue(0.6), new ConstantValue(1.6)),
-            new ColorOverLife(fadeInOut()),
-          ],
-        };
-        break;
-      case 'petals':
-        rate = 140;
-        offset.set(0, 12, 0);
-        p = {
-          shape: box(60, [0.6, 1.4]),
-          startLife: new IntervalValue(7, 11),
-          startSpeed: new IntervalValue(0.6, 1.4),
-          startSize: new IntervalValue(0.28, 0.45),
-          startColor: col(1.2, 0.55, 1.05, 0.95),
-          material: mat,
-          behaviors: [new ApplyForce(new QV3(1, 0, 0.3), new ConstantValue(0.6)), new Noise(new ConstantValue(0.5), new ConstantValue(1.4)), new ColorOverLife(fadeInOut())],
-        };
-        break;
-      case 'sand':
-        rate = 2200;
-        offset.set(-30, 3, 0);
-        p = {
-          shape: box(70, [10, 16], 10),
-          startLife: new IntervalValue(2.5, 4),
-          startSpeed: new IntervalValue(10, 16),
-          startSize: new IntervalValue(0.6, 1.1),
-          startColor: col(0.85, 0.7, 0.45, 0.6),
-          renderMode: RenderMode.Mesh,
-          instancingGeometry: streak(0.03, 0.7),
-          material: mat,
-          behaviors: [new Noise(new ConstantValue(0.4), new ConstantValue(2)), new ColorOverLife(fadeInOut())],
-        };
-        break;
-      case 'sparks':
-        rate = 120;
-        offset.set(0, -4, 0);
-        p = {
-          shape: box(60, [2, 5]),
-          startLife: new IntervalValue(1.2, 2.4),
-          startSpeed: new IntervalValue(2, 5),
-          startSize: new IntervalValue(0.6, 1),
-          startColor: col(1.3, 2.4, 0.4, 1),
-          renderMode: RenderMode.Mesh,
-          instancingGeometry: streak(0.03, 0.5),
-          material: mat,
-          behaviors: [new ColorOverLife(fadeInOut())],
-        };
-        break;
-      case 'fireflies':
-        rate = 45;
-        offset.set(0, -3, 0);
-        p = {
-          shape: box(60, [0.1, 0.4]),
-          startLife: new IntervalValue(5, 9),
-          startSpeed: new IntervalValue(0.1, 0.4),
-          startSize: new IntervalValue(0.22, 0.34),
-          startColor: col(3.2, 5.2, 1.2, 1),
-          material: mat,
-          behaviors: [new Noise(new ConstantValue(0.35), new ConstantValue(1.2)), new ColorOverLife(fadeInOut())],
-        };
-        break;
-      case 'motes':
-        rate = 60;
-        offset.set(0, -2, 0);
-        p = {
-          shape: box(60, [0.2, 0.6]),
-          startLife: new IntervalValue(6, 10),
-          startSpeed: new IntervalValue(0.2, 0.6),
-          startSize: new IntervalValue(0.12, 0.22),
-          startColor: col(1.8, 1.4, 3.2, 0.8),
-          material: mat,
-          behaviors: [new Noise(new ConstantValue(0.25), new ConstantValue(0.8)), new ColorOverLife(fadeInOut())],
-        };
-        break;
-    }
-    const [dv, dj] = DRIFT[l];
-    const sys = new ParticleSystem({ ...p, behaviors: [new Drift(dv, dj), ...(p.behaviors ?? [])], duration: 1, looping: true, worldSpace: true, emissionOverTime: rateGen });
-    // RectangleEmitter shoots along local +Z: point it the right way.
-    if (l === 'rain' || l === 'snow' || l === 'ash' || l === 'petals') sys.emitter.rotation.x = Math.PI / 2; // down
-    else if (l === 'sand') sys.emitter.rotation.y = Math.PI / 2; // sideways (+x)
-    else sys.emitter.rotation.x = -Math.PI / 2; // up
-    this.scene.add(sys.emitter);
-    this.batch.addSystem(sys);
-    // The system keeps its own copy of the rate generator: drive that one.
-    const live = sys.emissionOverTime instanceof ConstantValue ? sys.emissionOverTime : rateGen;
-    sys.emissionOverTime = live;
-    const s: LayerSys = { sys, rate, offset, rateGen: live, level: 0 };
+    mat.uniforms['uPhase'] = this.phase;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    this.scene.add(mesh);
+    const s: LayerSys = { mesh, level: 0 };
     this.layers.set(l, s);
     return s;
   }
 
   dispose(): void {
-    for (const s of this.layers.values()) {
-      this.batch.deleteSystem(s.sys);
-      s.sys.dispose();
-      s.sys.emitter.removeFromParent();
+    for (const { mesh } of this.layers.values()) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
     }
     this.layers.clear();
-    this.batch.removeFromParent();
     this.tex.dispose();
     this.lightTex.dispose();
   }

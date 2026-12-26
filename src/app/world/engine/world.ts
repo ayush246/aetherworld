@@ -43,13 +43,21 @@ import { loadBrains } from './people/tactics';
 import { GROUND_SETS } from './land/terrain';
 import { loadTextures } from './drawing/textures';
 import { Thoughts } from './will/thoughts';
+import { Flocks } from './drawing/flock';
 import { drawingOnlyShown } from './drawing/thrift';
+import { Pace } from './drawing/pace';
 import { Universe } from './drawing/universe';
 import { ShaderKeeper, warmShaders } from './drawing/warm';
 import { Weather } from './nature/weather';
 import { Wildlife, type WildSave } from './nature/wildlife';
 import { wind } from './nature/wind';
 
+/** Seconds the world moves on at once at most. A slow frame must not make the next one slower by taking two steps. */
+const LONGEST_STEP = 1 / 20;
+/** Most steps in one frame, however fast time runs: below 40 frames a second, 4x falls a little behind instead. */
+const MOST_STEPS = 2;
+/** Metres the camera has to jump for its shadows not to wait for the next frame. */
+const CUT = 4;
 const SPEEDS = [0, 0.5, 1, 2, 4];
 
 export async function createWorld(container: HTMLElement, cb: WorldCallbacks): Promise<WorldHandle> {
@@ -87,10 +95,16 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   // Ground textures before the realms are raised; if they're slow or missing the land stays plain.
   const assets = Promise.all([loadTextures(renderer, GROUND_SETS, SURFACE_SETS), loadProps(), loadModels(), loadCreatures(), loadLeaves(renderer)]).finally(doneWithKtx2);
   await Promise.race([assets, new Promise((r) => setTimeout(r, 10000))]);
+  // ?fresh runs a throwaway universe (used by tests and the balance tool): no load, no save.
+  const params = new URLSearchParams(location.search);
+  // The save is read first: what people have built decides where there is room for what.
+  const keeper = new Keeper(!params.has('fresh'));
+  if (keeper.on) cb.onProgress(0.22, 'Recalling the universe');
+  const { save: saved, away } = await keeper.recall();
   cb.onProgress(0.25, 'Raising the realms');
   await yieldFrame();
-  sim.buildRealms(ctx);
-  if (!new URLSearchParams(location.search).has('train')) {
+  sim.buildRealms(ctx, saved);
+  if (!params.has('train')) {
     cb.onProgress(0.45, 'Filling the oceans');
     await yieldFrame();
     ctx.landscape = new Landscape(scene, sim.land, sim.realms);
@@ -115,8 +129,7 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   cb.onProgress(0.7, 'Writing the people into being');
   await yieldFrame();
   sim.populate(ctx);
-  // ?fresh runs a throwaway universe (used by tests and the balance tool): no load, no save.
-  const params = new URLSearchParams(location.search);
+  ctx.landscape?.populate(sim.wilds.obstacles);
   // Learned combat tactics. ?brains=rules starts from the hand-written rules (untrained copy),
   // ?brains=off skips TensorFlow.js entirely (the rules decide directly).
   const brainMode = params.get('brains') ?? 'learned';
@@ -126,9 +139,6 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   }
   const training = params.has('train');
   if (sim.brains.ready && brainMode === 'learned' && !training) sim.startLearning();
-  const keeper = new Keeper(!params.has('fresh'));
-  if (keeper.on) cb.onProgress(0.8, 'Recalling the universe');
-  const { save: saved, away } = await keeper.recall();
   if (saved) {
     const restored = sim.restore(saved);
     cb.onResume?.({ simTime: sim.time, restored, away });
@@ -168,7 +178,10 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   resize();
   window.addEventListener('resize', resize);
 
-  for (const r of sim.realms) r.settle();
+  for (const r of sim.realms) {
+    r.settle();
+    r.firm(sim.society.nodesIn(r).filter((n) => n.kind !== 'wood').map((n) => ({ x: n.pos.x, z: n.pos.z, r: n.bulk })));
+  }
   cb.onProgress(0.9, 'Warming shaders');
   await yieldFrame();
   director.update(0.016);
@@ -176,13 +189,15 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   weather.prepare();
   const rides = everyRide();
   scene.add(rides);
-  await Promise.all([warmShaders(renderer, scene, camera, post.target, [riftMat(), barrierMat()], () => post.render(0)), debris.prepare()]);
+  const flocks = Flocks.create(renderer, scene, star);
+  await Promise.all([warmShaders(renderer, scene, camera, post.target, [riftMat(), barrierMat()], () => post.render(0)), debris.prepare(), training ? null : sim.things.bodies.prepare()]);
+  drawingOnlyShown(scene, camera, renderer.domElement.height, flocks, true, () => post.render(0));
   scene.remove(rides);
   shaders.keep();
   cb.onProgress(1, 'Ready');
 
   // ------------------------------------------------------------ loop
-  sim.deeds.on = !training;
+  sim.deeds.on = sim.outings.on = sim.lairs.on = sim.ventures.on = !training;
   const thoughts = new Thoughts(sim);
   // A throwaway universe is for tests: it keeps its thoughts to itself unless told otherwise.
   const mayThink = !training && (keeper.on || params.has('think'));
@@ -235,6 +250,10 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   renderer.info.autoReset = false;
   let covered = false;
   let work = 0;
+  const pace = new Pace();
+  const ratio = renderer.getPixelRatio();
+  let shadows = false;
+  const shadowsFrom = new THREE.Vector3(Infinity, 0, 0);
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const began = performance.now();
@@ -249,9 +268,9 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
     }
     // Fixed-ish substeps so high speeds stay stable. A failure in one system is reported
     // once and skipped, so a single bad frame can never freeze the whole view.
-    let simDt = (training ? 1 / 20 : real) * speed;
+    let simDt = training ? speed / 20 : Math.min(real * speed, LONGEST_STEP * MOST_STEPS);
     while (simDt > 1e-5) {
-      const s = Math.min(simDt, 1 / 30);
+      const s = Math.min(simDt, LONGEST_STEP);
       guard('simulation', () => step(s));
       simDt -= s;
     }
@@ -262,7 +281,10 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
     guard('landscape', () => ctx.landscape?.update(ctx.time, real * Math.min(speed, 2), camera, scene, sim.day.sunDir, sim.day.daylight * (1 - weather.gloom * 0.6)));
     guard('wildlife', () => ctx.wild?.draw(real * speed));
     guard('things', () => sim.things.draw());
-    if (mayThink && speed > 0 && !covered) guard('thoughts', () => thoughts.update(real, director.followed ?? null, camera.position));
+    if (mayThink) {
+      if (speed > 0 && !covered) thoughts.hush();
+      else guard('thoughts', () => thoughts.update(real, director.followed ?? null, camera.position));
+    }
     guard('birds', () => birds.update(speed > 0 ? real : 0, sim.time, camera));
     guard('debris', () => debris.update(real * Math.min(speed, 1.5)));
     guard('weather', () => {
@@ -309,7 +331,13 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
     if (!covered) {
       // Counted over all passes of the frame, not just the last.
       renderer.info.reset();
-      drawingOnlyShown(camera, renderer.domElement.height, () => post.render(real));
+      // The sun's shadows every other frame: nobody can tell, and it is a sixth of the card's work.
+      shadows = !shadows || camera.position.distanceTo(shadowsFrom) > CUT;
+      if (shadows) {
+        star.shadow.needsUpdate = true;
+        shadowsFrom.copy(camera.position);
+      }
+      drawingOnlyShown(scene, camera, renderer.domElement.height, flocks, shadows, () => post.render(real));
       labels.render(scene, camera, real);
     }
 
@@ -321,7 +349,15 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
       decor?.update();
       cb.onState(hudState(ctx, director, speed, fps, weather.label, thoughts, hand.tool));
     }
-    work += (performance.now() - began - work) * 0.05;
+    const took = performance.now() - began;
+    work += (took - work) * 0.05;
+    if (covered) pace.rest();
+    else if (pace.frame(real, took / 1000)) {
+      renderer.setPixelRatio(ratio * pace.scale);
+      resize();
+      // What was on the canvas is gone with its old size.
+      drawingOnlyShown(scene, camera, renderer.domElement.height, flocks, false, () => post.render(0));
+    }
   };
 
   /** Write the world down, once it is under way. */
@@ -405,6 +441,7 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
     },
     setThinking(on) {
       thoughts.on = on;
+      if (!on) thoughts.hush();
     },
     setMode(m) {
       director.setMode(m, m === 'free');
@@ -495,6 +532,8 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   w['__aetherRenderer'] = renderer;
   w['__aetherWeather'] = weather;
   w['__aetherPost'] = post;
+  w['__aetherPace'] = pace;
+  w['__aetherFlocks'] = flocks;
   w['__aetherDebris'] = debris;
   w['__aetherBirds'] = birds;
   w['__aetherMusic'] = music;

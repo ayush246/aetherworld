@@ -12,12 +12,16 @@ import { age, kindle, KINDS, MATTER, meet, soak, type Kind, type Stuff } from '.
 import type { Person } from '../people/people';
 import type { Realm } from '../land/realm';
 import type { Simulation } from '../sim';
+import { Bodies } from './bodies';
+import { PLACE } from '../will/quest';
 
 /** Most things there can be at once; the oldest that nobody holds or owns makes way. */
 const ROOM = 220;
 const GRAVITY = 18;
 /** Things further than this from the camera are too small to see. */
 const SIGHT = 260;
+/** Within this of the camera they are real bodies; once they are, they stay so a little further out. */
+const REAL = 120;
 
 export interface SavedThing {
   k: number;
@@ -26,6 +30,8 @@ export interface SavedThing {
   f?: number;
   c?: 1;
   g?: number;
+  /** How it lies, if not upright. */
+  q?: [number, number, number, number];
 }
 
 export class Thing implements Stuff {
@@ -38,6 +44,8 @@ export class Thing implements Stuff {
   readonly vel = new THREE.Vector3();
   yaw = Math.random() * Math.PI * 2;
   tilt = 0;
+  /** How it lies or tumbles, once it has been knocked about. */
+  rot: THREE.Quaternion | null = null;
   resting = false;
   afloat = false;
   holder: Person | null = null;
@@ -132,11 +140,14 @@ export class Things {
   readonly rain: { realm: Realm | null; level: number } = { realm: null, level: 0 };
   readonly stats = { made: 0, burnt: 0, blasts: 0, doused: 0, grown: 0, thrown: 0 };
   private readonly meshes = new Map<Kind, THREE.InstancedMesh>();
+  readonly bodies: Bodies;
   private touchT = 0;
   /** What top() last found underneath, if not the ground. */
   private under: Thing | null = null;
 
   constructor(private readonly ctx: Ctx, private readonly sim: Simulation) {
+    this.bodies = new Bodies({ height: (x, z) => sim.heightAt(x, z), solids: (x, z) => sim.realmAt(_v.set(x, sim.heightAt(x, z), z))?.obstacles ?? null }, GRAVITY);
+    this.bodies.onKnock = (t, hard) => this.knock(t, hard);
     const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: false });
     const bright = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.1, emissive: 0x3aa8d8, emissiveIntensity: 0.9, flatShading: true });
     for (const kind of KINDS) {
@@ -153,6 +164,11 @@ export class Things {
   }
 
   // ------------------------------------------------------------- looking
+
+  /** Hardly any room is left for more. */
+  get crowded(): boolean {
+    return this.list.length > ROOM - 40;
+  }
 
   in(realm: Realm): Thing[] {
     return this.list.filter((t) => t.realm === realm);
@@ -204,10 +220,14 @@ export class Things {
     t.resting = t.afloat = t.flying = false;
     t.idle = 0;
     t.tilt = 0;
+    t.rot = null;
+    this.bodies.forget(t);
     by.holding = t;
   }
 
   drop(t: Thing, at?: THREE.Vector3): void {
+    this.bodies.forget(t);
+    t.rot = null;
     if (t.holder) t.holder.holding = null;
     t.holder = null;
     t.claimed = 0;
@@ -220,6 +240,7 @@ export class Things {
   /** Throw it so that it comes down at `to`. */
   throw(t: Thing, to: THREE.Vector3, by: Person | null = null): void {
     this.wake(t);
+    this.bodies.forget(t);
     if (t.holder) t.holder.holding = null;
     t.holder = null;
     t.claimed = 0;
@@ -238,6 +259,7 @@ export class Things {
     t.gone = true;
     if (t.holder) t.holder.holding = null;
     this.wake(t);
+    this.bodies.forget(t);
     const i = this.list.indexOf(t);
     if (i >= 0) this.list.splice(i, 1);
   }
@@ -287,6 +309,7 @@ export class Things {
       kindle(t);
       if (MATTER[t.kind].fixed) continue;
       const k = ((1 - d / radius) * 90) / (8 + MATTER[t.kind].mass);
+      this.bodies.forget(t);
       t.vel.copy(t.pos).sub(at).setY(0).normalize().multiplyScalar(k).setY(2 + k * 0.7);
       t.resting = t.afloat = false;
     }
@@ -345,7 +368,7 @@ export class Things {
         }
       } else {
         t.idle += dt;
-        if (!t.resting) this.move(t, dt);
+        this.settle(t, dt);
         if (t.gone) continue;
         // Forgotten things are anyone's.
         if (t.owner && t.idle > 900 && t.kind !== 'gem' && t.kind !== 'stone' && !m.fixed && !t.grown) t.owner = '';
@@ -359,6 +382,8 @@ export class Things {
       if (became) this.change(t, became);
       if (!t.gone && t.fire > 0) this.burn(t, dt);
     }
+    this.bodies.shove(this.sim.actors, this.ctx.camera.position, dt);
+    this.bodies.update(dt);
     this.touchT -= dt;
     if (this.touchT <= 0) {
       this.touchT = 0.5;
@@ -394,6 +419,72 @@ export class Things {
     }
   }
 
+  /** Who sees to it that a thing falls, rolls and lies: the physics engine where it can be seen, else a rule of thumb. */
+  private settle(t: Thing, dt: number): void {
+    const { bodies } = this;
+    const here = bodies.ready && !t.afloat && this.near(t.pos, bodies.has(t) ? REAL + 25 : REAL);
+    // Hearths and cairns are built, and bushes are rooted: they stay as they were put.
+    if (!here || MATTER[t.kind].fixed || t.owner === PLACE) {
+      if (here && t.resting) bodies.take(t, true);
+      else bodies.forget(t);
+      if (!t.resting) this.move(t, dt);
+      return;
+    }
+    bodies.take(t);
+    if (t.resting) return;
+    if (t.flying && this.hitting(t)) {
+      bodies.forget(t);
+      return;
+    }
+    if (t.pos.y < this.sim.heightAt(t.pos.x, t.pos.z) + 0.1 && this.water(t.pos.x, t.pos.z)) {
+      bodies.forget(t);
+      this.plunge(t);
+      return;
+    }
+    t.realm = this.sim.realmAt(t.pos);
+  }
+
+  /** A body has struck the ground or another thing. */
+  private knock(t: Thing, hard: number): void {
+    t.idle = 0;
+    if (t.flying) {
+      t.flying = false;
+      if (MATTER[t.kind].wet) {
+        this.splash(t.pos);
+        this.remove(t);
+        return;
+      }
+    }
+    if (hard < 3.5 || !this.near(t.pos, 60)) return;
+    this.ctx.smoke.emit({ pos: t.pos, count: 4, speed: 1, spread: 0.3, color: 0x8a7e70, size: 0.25, sizeEnd: 0.9, life: 0.6, drag: 3 });
+    if (hard > 5) this.ctx.sfx.play('hit', t.pos, Math.min(0.35, MATTER[t.kind].mass * hard * 0.004));
+  }
+
+  /** Into the water: it floats, or it is gone. */
+  private plunge(t: Thing): void {
+    this.ctx.smoke.emit({ pos: t.pos, count: 12, speed: 2.5, spread: 0.3, vel: UP, color: 0xc4d8e4, size: 0.2, sizeEnd: 0.6, life: 0.8, gravity: 9 });
+    t.fire = 0;
+    t.flying = false;
+    t.thrower = null;
+    t.rot = null;
+    if (MATTER[t.kind].floats) {
+      t.afloat = true;
+      t.vel.set(0, 0, 0);
+    } else this.remove(t);
+  }
+
+  /** Whether a thing in the air meets somebody, with what follows from that. */
+  private hitting(t: Thing): boolean {
+    const m = MATTER[t.kind];
+    for (const a of this.sim.actors) {
+      if (a === t.thrower || !a.alive || a.hidden) continue;
+      if (Math.hypot(a.pos.x - t.pos.x, a.pos.z - t.pos.z) > a.radius + m.r || t.pos.y > a.pos.y + a.height || t.pos.y < a.pos.y - 0.3) continue;
+      this.strike(t, a);
+      return true;
+    }
+    return false;
+  }
+
   private move(t: Thing, dt: number): void {
     const m = MATTER[t.kind];
     if (t.afloat) {
@@ -410,26 +501,16 @@ export class Things {
     t.pos.addScaledVector(t.vel, dt);
     if (t.flying) {
       t.tilt += dt * 7;
-      for (const a of this.sim.actors) {
-        if (a === t.thrower || !a.alive || a.hidden) continue;
-        if (Math.hypot(a.pos.x - t.pos.x, a.pos.z - t.pos.z) > a.radius + m.r || t.pos.y > a.pos.y + a.height || t.pos.y < a.pos.y - 0.3) continue;
-        this.strike(t, a);
-        break;
-      }
+      this.hitting(t);
+      if (t.gone) return;
     }
     const floor = this.top(t.pos.x, t.pos.z, t, from);
     if (t.pos.y > floor) return;
     if (this.water(t.pos.x, t.pos.z)) {
-      this.ctx.smoke.emit({ pos: t.pos, count: 12, speed: 2.5, spread: 0.3, vel: UP, color: 0xc4d8e4, size: 0.2, sizeEnd: 0.6, life: 0.8, gravity: 9 });
-      t.fire = 0;
-      t.flying = false;
-      t.thrower = null;
-      if (m.floats) {
-        t.afloat = true;
-        t.vel.set(0, 0, 0);
-      } else this.remove(t);
+      this.plunge(t);
       return;
     }
+    t.rot = null;
     const under = this.under;
     t.pos.y = floor;
     if (t.flying && m.wet) {
@@ -516,7 +597,13 @@ export class Things {
       const mesh = this.meshes.get(t.kind)!;
       // Carried things are drawn a little smaller, or they'd hide whoever has them.
       const k = t.holder ? 0.72 : t.kind === 'bush' ? 0.75 + t.grown * 0.25 : t.kind === 'seed' && t.resting ? 1 - t.grown * 0.2 : 1;
-      _m.compose(t.pos, _q.setFromEuler(_e.set(t.tilt, t.yaw, 0, 'YXZ')), _s.setScalar(k));
+      if (t.rot) {
+        // Things turn about their middle, and are modelled standing on their foot.
+        const h = MATTER[t.kind].h / 2;
+        _v.set(0, -h * k, 0).applyQuaternion(t.rot).add(t.pos);
+        _v.y += h;
+        _m.compose(_v, t.rot, _s.setScalar(k));
+      } else _m.compose(t.pos, _q.setFromEuler(_e.set(t.tilt, t.yaw, 0, 'YXZ')), _s.setScalar(k));
       mesh.setMatrixAt(mesh.count++, _m);
     }
     for (const m of this.meshes.values()) {
@@ -532,6 +619,7 @@ export class Things {
     return this.list.map((t) => ({
       k: KINDS.indexOf(t.kind),
       p: [r(t.pos.x), r(t.pos.y), r(t.pos.z), r(t.yaw)],
+      ...(t.rot && Math.abs(t.rot.x) + Math.abs(t.rot.z) > 0.05 && { q: [r(t.rot.x), r(t.rot.y), r(t.rot.z), r(t.rot.w)] as [number, number, number, number] }),
       ...(t.owner && { o: t.owner }),
       ...(t.fire > 0 && { f: r(t.fire) }),
       ...(t.cooked && { c: 1 as const }),
@@ -548,6 +636,7 @@ export class Things {
       if (Math.abs(x) > 5000 || Math.abs(z) > 5000) continue;
       const t = this.add(kind, _v.set(x, Math.max(y, SEA) + 0.05, z), typeof s.o === 'string' ? s.o : '');
       t.yaw = yaw;
+      if (Array.isArray(s.q) && s.q.length === 4 && s.q.every(Number.isFinite) && Math.hypot(...s.q) > 0.5) t.rot = new THREE.Quaternion(...s.q).normalize();
       t.fire = Math.max(0, Math.min(MATTER[kind].burns ?? 0, Number(s.f) || 0));
       t.cooked = s.c === 1;
       t.grown = Math.max(0, Math.min(1, Number(s.g) || 0));
@@ -555,6 +644,7 @@ export class Things {
   }
 
   dispose(): void {
+    this.bodies.dispose();
     for (const m of this.meshes.values()) {
       m.geometry.dispose();
       (m.material as THREE.Material).dispose();

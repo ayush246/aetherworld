@@ -8,6 +8,9 @@ const view = (over: Partial<PowersView> = {}): PowersView => ({
   hoard: 31, taken: 90, sunk: 1,
   pirates: [{ key: 'sea:0', name: 'Black Gull', under: 'Mad Oru', css: '#f85', activity: 'Lying in wait', hull: 0.5 }, { key: 'sea:1', name: 'Salt Devil', under: 'Old Bix', css: '#f85', activity: 'Lost with all hands', hull: 0 }],
   navy: [], sky: [],
+  places: [{ key: 'place:nexus-arena', name: 'The Grand Coliseum', label: 'Arena', icon: 'stadium', realm: 'The Nexus', realmId: 'nexus', css: '#6fe', people: 12, on: 'Ana against Bo' }, { key: 'place:nexus-hall', name: 'The Hall', label: 'Meeting hall', icon: 'account_balance', realm: 'The Nexus', realmId: 'nexus', css: '#6fe', people: 0, on: null }],
+  ventures: [{ key: 'venture:3', kind: 'bounty', who: 'Ana and Bo', css: '#6fe', text: 'Marching on Gallows Camp', why: 'Coin', where: 'The Nexus' }],
+  lairs: [{ key: 'lair:0', name: 'Gallows Camp', what: 'camp', realm: '300 m from The Nexus', css: '#fb5', text: 'Held by outlaws', hoard: 40, held: true }],
   wild: [{ realm: 'Starweave Grove', realmId: 'arcane', color: '#7bf', counts: [{ id: 'deer', name: 'deer', n: 7 }, { id: 'wolf', name: 'wolves', n: 0 }] }],
   ...over,
 });
@@ -47,6 +50,17 @@ describe('PowersPanelComponent', () => {
     button('Black Gull').click();
     expect(went).toHaveBeenLastCalledWith('sea:0');
     expect(button('Salt Devil').disabled).toBe(true);
+    await show('Ventures');
+    button('Ana and Bo').click();
+    expect(went).toHaveBeenLastCalledWith('venture:3');
+    expect(button('300 m from').textContent).toContain('40 coins');
+    button('300 m from').click();
+    expect(went).toHaveBeenLastCalledWith('lair:0');
+    await show('Places');
+    expect(button('The Grand Coliseum').textContent).toContain('Ana against Bo');
+    expect(button('The Hall').textContent).toContain('Quiet');
+    button('The Grand Coliseum').click();
+    expect(went).toHaveBeenLastCalledWith('place:nexus-arena');
     await show('Wildlife');
     button('deer').click();
     expect(went).toHaveBeenLastCalledWith('wild:arcane:deer');

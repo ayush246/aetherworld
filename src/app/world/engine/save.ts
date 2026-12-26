@@ -4,9 +4,10 @@
  */
 
 import type { SavedMinds } from './people/minds';
+import type { SavedVenue } from './land/venue-plan';
 import type { SavedWill } from './will/will';
 
-export type SaveEventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild' | 'deed';
+export type SaveEventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild' | 'deed' | 'show' | 'venture';
 
 export interface SavedEvent {
   time: number;
@@ -40,6 +41,14 @@ export interface SavedPerson {
   losses: number;
   kills: number;
   traveled: number;
+  /** What is in their purse. Absent in older saves. */
+  coins?: number;
+  /** Fame, draughts on their belt, how good their gear is. Absent in older saves. */
+  fame?: number;
+  belt?: number;
+  gear?: number;
+  /** A citizen learning to fight: which discipline, and how far along (0…1). */
+  drill?: [disc: string, done: number];
   /** What they are like, whom they care about, what they remember (will.ts). Absent in older saves. */
   will?: SavedWill;
 }
@@ -78,6 +87,8 @@ export interface UniverseSave {
     nests?: unknown[];
     factions?: unknown;
   };
+  /** Where each realm's market, theatre, arena and so on stand (venue-plan.ts). Absent in older saves. */
+  venues?: Record<string, SavedVenue[]>;
   /** Animals by realm and species (wildlife.ts), and the pirates' hoard and ships (pirates.ts). Absent in older saves. */
   wild?: unknown;
   pirates?: unknown;
@@ -85,6 +96,8 @@ export interface UniverseSave {
   minds?: SavedMinds;
   /** Loose things (things.ts) and the fellowships people have founded (deeds.ts). Absent in older saves. */
   things?: unknown[];
+  /** Who holds the lairs in the open country (lairs.ts). Absent in older saves. */
+  lairs?: unknown[];
   fellowships?: { name: string; css: string; founder: string; realm: string; members: string[] }[];
 }
 

@@ -39,7 +39,7 @@ export interface Ctx {
   frustum: THREE.Frustum;
 }
 
-export type EventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild' | 'deed';
+export type EventKind = 'combat' | 'rift' | 'duel' | 'travel' | 'ultimate' | 'fall' | 'life' | 'victory' | 'craft' | 'war' | 'pirate' | 'wild' | 'deed' | 'show' | 'venture';
 
 export interface SimEvent {
   id: number;
@@ -80,6 +80,48 @@ export interface VesselView {
   hull: number;
 }
 
+/** A market, theatre, arena or the like, for the powers panel. */
+export interface PlaceView {
+  /** What to pass to WorldHandle.visit(). */
+  key: string;
+  name: string;
+  label: string;
+  icon: string;
+  realm: string;
+  realmId: string;
+  css: string;
+  /** Who is there now. */
+  people: number;
+  /** What is on (null: nothing in particular). */
+  on: string | null;
+}
+
+/** A party out hunting, exploring, or after a lair. */
+export interface VentureView {
+  /** What to pass to WorldHandle.visit(). */
+  key: string;
+  kind: 'hunt' | 'bounty' | 'explore' | 'trek';
+  who: string;
+  css: string;
+  text: string;
+  /** What moves whoever leads it. */
+  why: string;
+  where: string;
+}
+
+/** A camp of outlaws, a nest of Hollow glass, or an old place worth seeing, out in the open country. */
+export interface LairView {
+  key: string;
+  name: string;
+  what: 'camp' | 'glass' | 'sight';
+  realm: string;
+  css: string;
+  /** Who holds it, or that nobody does. */
+  text: string;
+  hoard: number;
+  held: boolean;
+}
+
 /** Who holds what, who fights whom, and how the seas and the wild are doing. */
 export interface PowersView {
   factions: { id: string; name: string; css: string; motto: string; share: number; realms: { id: string; name: string; taken: boolean; unrest: number }[]; foes: string[] }[];
@@ -92,6 +134,9 @@ export interface PowersView {
   pirates: VesselView[];
   navy: VesselView[];
   sky: VesselView[];
+  places: PlaceView[];
+  ventures: VentureView[];
+  lairs: LairView[];
   wild: { realm: string; realmId: string; color: string; counts: { id: string; name: string; n: number }[] }[];
 }
 
@@ -111,6 +156,7 @@ export interface SelectedView {
   /** Their tribe, how hungry they are (0 fed … 1 starving), what they carry, their warband. */
   tribe: string;
   hunger: number;
+  coins: number;
   carrying: string | null;
   band: string | null;
   /** What is in their hands, what they are like, what they are best at (null: nothing much). */
@@ -122,6 +168,14 @@ export interface SelectedView {
   /** The latest thing they remember, and the last thing they thought. */
   memory: string | null;
   thought: string | null;
+  /** How well known they are, what moves them, how good their gear is, and the draughts on their belt. */
+  fame: string;
+  famed: number;
+  motive: string | null;
+  gear: string | null;
+  draughts: number;
+  /** Share of the way to becoming a fighter (null: not in training). */
+  training: { disc: string; done: number } | null;
 }
 
 /** One row of the people list. */
@@ -189,6 +243,9 @@ export interface MapMarks {
   ships: { key: string; name: string; x: number; z: number; css: string }[];
   /** Where fighting is going on. */
   trouble: { x: number; z: number }[];
+  /** Lairs in the open country, held or empty, and parties abroad. */
+  lairs: { key: string; name: string; x: number; z: number; held: boolean }[];
+  parties: { key: string; name: string; x: number; z: number; css: string }[];
 }
 
 export interface PerfView {
@@ -236,7 +293,7 @@ export interface WorldHandle {
   visitWork(id: string): boolean;
   /** Factions, wars, pirates and wildlife, for the powers panel. */
   powers(): PowersView;
-  /** Fly to a ship, the pirates' cove or a herd ("sea:3", "sky:1", "cove", "wild:arcane:deer"). */
+  /** Fly to a ship, the pirates' cove or a herd ("sea:3", "sky:1", "cove", "wild:arcane:deer", "place:nexus-arena"). */
   visit(key: string): boolean;
   toggleMute(): boolean;
   /** Something hides the whole world: keep it running, but don't draw it. */

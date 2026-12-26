@@ -8,7 +8,9 @@ import type { Ctx } from '../ctx';
 import { glowMat } from '../drawing/effects';
 import type { Hollow } from '../hollow/hollow';
 import { clamp } from '../maths';
-import { prop } from '../drawing/props';
+import { remade, type Stuff } from '../drawing/props';
+import { surfaced } from '../drawing/surfaces';
+import { townStuff } from '../land/architecture';
 import { HOMELANDS, type RaceId } from '../people/races';
 import type { Realm } from '../land/realm';
 import { crystalGeo, RES, type Res } from './resources';
@@ -31,10 +33,21 @@ export function tribeName(realmId: string): string {
 export function owned(name: string): string {
   return name.endsWith('s') ? `${name}'` : `${name}'s`;
 }
-const TOWER_COLOR: Record<string, string> = {
-  nexus: 'blue', ember: 'red', mind: 'blue', arcane: 'blue', forge: 'yellow', umbra: 'red', citadel: 'yellow', mirage: 'green', circuit: 'yellow', shatter: 'blue', wild: 'green',
-};
 
+let goods: Record<Stuff, THREE.Material> | null = null;
+/** What piled-up goods are made of, wherever they are: logs, cut stone, sacking. */
+function stores(): (stuff: Stuff) => THREE.Material {
+  goods ??= {
+    stone: surfaced(new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 0.9 }), 'rock', 0.5),
+    plaster: new THREE.MeshStandardMaterial({ color: 0xa8926a, roughness: 0.95 }),
+    wood: surfaced(new THREE.MeshStandardMaterial({ color: 0x6a4a30, roughness: 0.9 }), 'planks', 0.5),
+    colour: new THREE.MeshStandardMaterial({ color: 0xa8926a, roughness: 0.95 }),
+    roof: new THREE.MeshStandardMaterial({ color: 0xa8926a, roughness: 0.95 }),
+  };
+  for (const m of Object.values(goods)) m.userData['shared'] = true;
+  const made = goods;
+  return (stuff) => made[stuff];
+}
 
 export interface Carry {
   kind: Res;
@@ -56,7 +69,7 @@ export class Tower {
     this.top = pos.clone().setY(pos.y + 8.6);
     this.obj = new THREE.Group();
     this.obj.position.copy(pos);
-    for (const p of prop(`building_tower_A_${TOWER_COLOR[tribe.realm.def.id] ?? 'blue'}`)) {
+    for (const p of remade('building_tower_A_blue', townStuff(tribe.realm.def.id))) {
       const m = new THREE.Mesh(p.geo, p.mat);
       m.castShadow = m.receiveShadow = true;
       this.obj.add(m);
@@ -177,13 +190,14 @@ export class Tribe {
   }
 
   private buildStockpile(): Record<Res, THREE.Object3D> {
+    const goods = stores();
     const g = new THREE.Group();
     g.position.copy(this.stockpile);
     this.realm.group.add(g);
     const group = (parts: [string, number, number, number, number][]) => {
       const o = new THREE.Group();
       for (const [name, x, z, s, ry] of parts) {
-        for (const p of prop(name)) {
+        for (const p of remade(name, goods)) {
           const m = new THREE.Mesh(p.geo, p.mat);
           m.position.set(x, 0, z);
           m.scale.setScalar(s);

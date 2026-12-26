@@ -35,7 +35,7 @@ export class Deeds {
 
   /** Take up what they were about, or think of something to do. True if they are now at it. */
   consider(p: Person): boolean {
-    if (!this.on || p.carry || p.band) return false;
+    if (!this.on || p.carry || p.band || p.venture) return false;
     const now = this.sim.time;
     // With nothing in the stores, finding food comes before anything, at any hour.
     const starved = p.kind !== 'mentor' && p.hunger > 0.75 && this.prospects.famished(p);
@@ -92,6 +92,7 @@ export class Deeds {
   /** What they are after, in words. */
   purpose(p: Person): string {
     const q = p.quest;
+    if (p.venture) return this.sim.ventures.purpose(p);
     if (!q) return p.will.ambition ? goalText(p.will.ambition.goal, p.will.ambition.who, this.sim.realmById(p.will.ambition.where ?? '')?.def.name) : '';
     if (q.goal === 'join') return q.gathering?.kind === 'music' ? 'Listen to the music' : q.gathering?.kind === 'feast' ? 'Share the feast' : `Hear what ${q.gathering ? first(q.gathering.host) : 'they'} has to say`;
     return goalText(q.goal, q.who?.name, q.where?.def.name);

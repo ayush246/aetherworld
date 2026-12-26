@@ -34,6 +34,15 @@ describe('thinking', () => {
     expect(await t.think(ask)).not.toBeNull();
     expect(calls.filter((c) => c.endsWith('/chat'))).toHaveLength(2);
   });
+  it('stops when nobody wants to know any more', async () => {
+    const gone = new AbortController();
+    const { get } = model('');
+    const slow = ((url: string, init?: RequestInit) =>
+      url.endsWith('/chat') ? new Promise((_, no) => init!.signal!.addEventListener('abort', () => no(new Error('aborted')))) : get(url, init)) as unknown as typeof fetch;
+    const answer = new Thinker(slow).think(ask, gone.signal);
+    setTimeout(() => gone.abort(), 5);
+    expect(await answer).toBeNull();
+  });
   it('gets along without a model', async () => {
     const none = (async () => {
       throw new Error('refused');

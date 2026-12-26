@@ -3,9 +3,11 @@ import * as THREE from 'three';
 import { buildBazaar, buildBoulders, buildCastle, buildRuins, buildVillage, type Home, type Kit, PLAN, type Site, type Spot, type SpotKind } from './architecture';
 import { glowMat } from '../drawing/effects';
 import { grassField } from './foliage';
+import { disc, drape, Ground, levelled, type Pad, terrace } from './ground';
 import { seeded, smooth } from '../maths';
 import { fuse } from '../drawing/fuse';
 import { model } from '../drawing/models';
+import { footprints } from './footprints';
 import { Obstacles } from './obstacles';
 import { Reach } from './pathfind';
 import { instanced, scatter, SCENERY } from './scenery';
@@ -13,6 +15,8 @@ import { Structures } from './structures';
 import { surfaced } from '../drawing/surfaces';
 import { texturedGround } from './terrain';
 import { texturesReady } from '../drawing/textures';
+import { type Keep, planVenues, type SavedVenue } from './venue-plan';
+import { openVenues, Venue } from './venues';
 
 export type Theme =
   | 'nexus' | 'ember' | 'mind' | 'arcane' | 'forge' | 'umbra'
@@ -41,15 +45,13 @@ export interface Gate {
 }
 
 
-interface Flat {
-  x: number;
-  z: number;
-  r: number;
-  h: number;
-}
+/** What walkers ask about where they can get to. */
+export type Reachable = Pick<Reach, 'has' | 'nearest'>;
 
 /** One realm: a round country with its own terrain, theme, landmarks and gates, set into the wider land (land.ts). */
 export class Realm {
+  /** The open country between the realms (wilds.ts), where nobody lives. */
+  readonly isWilds: boolean = false;
   readonly center: THREE.Vector3;
   readonly radius: number;
   readonly walkRadius: number;
@@ -61,13 +63,21 @@ export class Realm {
   training: THREE.Vector3;
   private readonly noise: NoiseFunction2D;
   readonly rand: () => number;
-  private readonly flats: Flat[] = [];
+  private readonly pads: Pad[] = [];
+  /** The ground as drawn, once it is known what stands where. */
+  private field: Ground | null = null;
   readonly animated: ((t: number, dt: number) => void)[] = [];
   private gridUniforms: { uTime: { value: number } } = { uTime: { value: 0 } };
   /** Solid scenery walkers steer around. */
   readonly obstacles = new Obstacles();
+  /** Solid things that are added once the realm is laid out, so as not to change how it is. */
+  readonly props: { x: number; z: number; r: number }[] = [];
   /** Villages and castles on this realm. */
   readonly sites: Site[] = [];
+  /** Markets, shops, taverns, theatres, arenas (venue-plan.ts). */
+  readonly venues: Venue[] = [];
+  /** Raised floors people can stand on: stages, tiers of seats. Height above sea level, or null beside them. */
+  readonly decks: { x: number; z: number; r: number; top: (x: number, z: number) => number | null }[] = [];
   /** Buildings residents can go into. */
   readonly homes: Home[] = [];
   /** Houses that blasts can bring down and residents rebuild. */
@@ -80,6 +90,8 @@ export class Realm {
   constructor(readonly def: RealmDef) {
     this.center = def.center.clone();
     this.radius = def.radius;
+    // For leaving it out of the picture as a whole (flock.ts).
+    this.group.userData['bounds'] = this.bounds;
     this.walkRadius = def.radius - 6;
     this.noise = createNoise2D(seeded(def.seed));
     this.rand = seeded(def.seed * 7 + 3);
@@ -87,8 +99,9 @@ export class Realm {
     this.shrine = this.local(0, 0);
     this.plaza = this.local(0, 0);
     this.training = this.local(-R * 0.42, R * 0.28);
-    this.flats.push({ x: 0, z: 0, r: def.id === 'nexus' ? 40 : 11, h: def.id === 'nexus' ? 0 : this.base(0, 0) });
-    this.flats.push({ x: -R * 0.42, z: R * 0.28, r: 10, h: this.base(-R * 0.42, R * 0.28) });
+    const hub = def.id === 'nexus';
+    this.pads.push({ x: 0, z: 0, inner: hub ? 42 : 9.5, outer: hub ? 62 : 18, h: hub ? 0 : this.base(0, 0) });
+    this.pads.push({ x: -R * 0.42, z: R * 0.28, inner: 10, outer: 18, h: this.base(-R * 0.42, R * 0.28) });
     this.shrine.y = this.height(this.shrine.x, this.shrine.z);
     this.plaza.y = this.shrine.y;
     this.training.y = this.height(this.training.x, this.training.z);
@@ -132,14 +145,14 @@ export class Realm {
         h = this.fbm(lx * 0.018, lz * 0.018) * 7;
         break;
       case 'forge':
-        h = Math.round(this.fbm(lx * 0.015, lz * 0.015) * 3) * 2.2;
+        h = terrace(this.fbm(lx * 0.015, lz * 0.015) * 3) * 2.2;
         break;
       case 'umbra':
         h = this.fbm(lx * 0.022, lz * 0.022) * 5 - Math.pow(Math.max(0, this.noise(lx * 0.03 + 9, lz * 0.03)), 2) * 9;
         break;
       case 'citadel':
         // A raised central mesa in stepped terraces.
-        h = Math.round((this.fbm(lx * 0.02, lz * 0.02) * 2 + smooth(R * 0.75, R * 0.35, r) * 4) * 1.2) * 1.6;
+        h = terrace((this.fbm(lx * 0.02, lz * 0.02) * 2 + smooth(R * 0.75, R * 0.35, r) * 4) * 1.2) * 1.6;
         break;
       case 'mirage':
         // Long sand dunes.
@@ -174,12 +187,48 @@ export class Realm {
   ground(x: number, z: number): number {
     const lx = x - this.center.x;
     const lz = z - this.center.z;
-    let h = this.base(lx, lz);
-    for (const f of this.flats) {
-      const d = Math.hypot(lx - f.x, lz - f.z);
-      h = THREE.MathUtils.lerp(h, f.h, 1 - smooth(f.r * 0.7, f.r * 1.4, d));
+    return this.center.y + (this.field ? this.field.at(lx, lz) : levelled(this.base(lx, lz), lx, lz, this.pads));
+  }
+
+  /** What somebody at (x, z) stands on: the ground, or a floor raised above it. */
+  footing(x: number, z: number): number {
+    const y = this.height(x, z);
+    for (const d of this.decks) {
+      if ((x - d.x) ** 2 + (z - d.z) ** 2 > d.r * d.r) continue;
+      const top = d.top(x, z);
+      if (top !== null && top > y) return top;
     }
-    return this.center.y + h;
+    return y;
+  }
+
+  /** Whether there are raised floors within a step of a point, so that heights change by jumps there. */
+  stepped(x: number, z: number): boolean {
+    return this.decks.some((d) => (x - d.x) ** 2 + (z - d.z) ** 2 < (d.r + 2) ** 2);
+  }
+
+  /** The lowest ground under a footprint `w` by `d`, so that what stands there never hangs over a slope. */
+  low(x: number, z: number, w: number, d: number, yaw = 0): number {
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    let y = this.height(x, z);
+    for (const [i, j] of [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]) {
+      const lx = (i * w) / 2;
+      const lz = (j * d) / 2;
+      y = Math.min(y, this.height(x + lx * c + lz * s, z - lx * s + lz * c));
+    }
+    return y;
+  }
+
+  /** How far it is from a point to the nearest solid thing, up to `most`. */
+  room(x: number, z: number, most: number): number {
+    let d = most;
+    for (const s of this.obstacles.near(x, z, most)) d = Math.min(d, Math.hypot(s.x - x, s.z - z) - s.r);
+    return Math.max(0, d);
+  }
+
+  /** The venue whose grounds a point is on. */
+  venueAt(x: number, z: number, margin = 0): Venue | null {
+    return this.venues.find((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < (v.r + margin) ** 2) ?? null;
   }
 
   contains(x: number, z: number, margin = 0): boolean {
@@ -237,7 +286,7 @@ export class Realm {
         if (this.gates.some((g) => Math.hypot(g.pos.x - this.center.x - lx, g.pos.z - this.center.z - lz) < spread + 9)) continue;
         if (this.sites.some((s) => Math.hypot(s.x - this.center.x - lx, s.z - this.center.z - lz) < (s.r + w.r) * 1.35)) continue;
         const h = this.base(lx, lz);
-        this.flats.push({ x: lx, z: lz, r: w.r * 1.25, h });
+        this.pads.push({ x: lx, z: lz, inner: w.kind === 'castle' ? 24 : 16.5, outer: w.kind === 'castle' ? 42 : 30, h });
         this.sites.push({ kind: w.kind, x: this.center.x + lx, z: this.center.z + lz, y: this.center.y + h, r: w.r, houses: w.houses, ruined: w.ruined });
         break;
       }
@@ -255,6 +304,7 @@ export class Realm {
       instanced: (geo, mat, ms, shadow = true) => instanced(this, geo, mat, ms, shadow),
       building: (pos, r, parts, home) => void this.structures.add(pos, r, parts, home),
       solid: (x, z, r) => this.obstacles.add(x, z, r),
+      lay: (p, inner, outer, mat, lift) => this.lay(p, inner, outer, mat, lift),
       free: (x, z, r) => this.contains(x, z, r + 1) && !this.obstacles.blocked(x, z, r, 0.3),
       place: (minR, maxR, clearance) => {
         for (let i = 0; i < 40; i++) {
@@ -292,7 +342,7 @@ export class Realm {
     const dir = dest.center.clone().sub(this.center).setY(0).normalize();
     const lx = dir.x * (this.radius - 14);
     const lz = dir.z * (this.radius - 14);
-    this.flats.push({ x: lx, z: lz, r: 7, h: this.base(lx, lz) });
+    this.pads.push({ x: lx, z: lz, inner: 7.5, outer: 15, h: this.base(lx, lz) });
     const pos = this.local(lx, lz);
     pos.y = this.height(pos.x, pos.z);
     this.gates.push({ pos, dir, dest, group: new THREE.Group() });
@@ -300,7 +350,7 @@ export class Realm {
 
   private reached: Reach | null = null;
   /** Where people can walk to. Asked for only once everything solid is in place. */
-  get reach(): Reach {
+  get reach(): Reachable {
     return (this.reached ??= new Reach(this.obstacles, this.center.x, this.center.z, this.walkRadius - 2, 0.45));
   }
 
@@ -321,8 +371,13 @@ export class Realm {
 
   // ------------------------------------------------------------ building
 
-  build(scene: THREE.Scene): void {
+  /** `keep`: places something from a saved universe already stands, for the venues to keep clear of. */
+  build(scene: THREE.Scene, keep: readonly Keep[] = [], saved?: readonly SavedVenue[]): void {
     this.planSites();
+    for (const s of planVenues(this, keep, (x, z) => levelled(this.base(x, z), x, z, this.pads), saved)) this.venues.push(new Venue(this, s));
+    for (const v of this.venues) this.pads.push({ x: v.x - this.center.x, z: v.z - this.center.z, inner: v.r + 0.5, outer: v.r + 12, h: v.y - this.center.y });
+    this.field = new Ground(this.radius, (x, z) => levelled(this.base(x, z), x, z, this.pads));
+    for (const g of this.gates) g.pos.y = this.height(g.pos.x, g.pos.z);
     this.shrine.y = this.height(this.shrine.x, this.shrine.z);
     this.plaza.y = this.shrine.y;
     this.training.y = this.height(this.training.x, this.training.z);
@@ -337,19 +392,105 @@ export class Realm {
     for (const s of this.sites) if (s.kind === 'village') this.pois.push(new THREE.Vector3(s.x + 3, s.y, s.z + 3), new THREE.Vector3(s.x - 3, s.y, s.z - 3));
     // Points of interest that ended up inside something are no use to walk to.
     for (let i = this.pois.length - 1; i >= 0; i--) if (this.obstacles.blocked(this.pois[i].x, this.pois[i].z, 0.5)) this.pois.splice(i, 1);
-    this.buildGrass();
     this.group.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) this.fixtures.push(o as THREE.Mesh);
     });
+  }
+
+  /**
+   * Nothing wild is left standing where the venues go. The realm is laid out first and cleared
+   * afterwards, so that everything else is where it always was.
+   */
+  openVenues(): void {
+    const box = new THREE.Box3();
+    const size = new THREE.Vector3();
+    for (const o of [...this.group.children]) {
+      if ((o as THREE.InstancedMesh).isInstancedMesh || o.userData['far'] || this.gates.some((g) => g.group === o)) continue;
+      box.setFromObject(o).getSize(size);
+      const r = Math.max(size.x, size.z) / 2;
+      if (r > 14 || box.isEmpty()) continue;
+      const c = box.getCenter(new THREE.Vector3());
+      if (this.gives(c.x, c.z, r)) this.group.remove(o);
+    }
+    const taken = (p: { x: number; z: number }) => this.venueAt(p.x, p.z, 1) !== null || this.cleared.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.r * 0.7);
+    const sift = <T>(list: T[], at: (t: T) => { x: number; z: number }) => {
+      for (let i = list.length - 1; i >= 0; i--) if (taken(at(list[i]))) list.splice(i, 1);
+    };
+    sift(this.emitters, (e) => e.pos);
+    sift(this.pois, (p) => p);
+    sift(this.homes, (h) => h.inside);
+    this.obstacles.clear((s) => this.venueAt(s.x, s.z, 0.3 + s.r * 0.5) !== null || this.cleared.some((c) => Math.hypot(c.x - s.x, c.z - s.z) < Math.max(0.3, c.r * 0.7)));
+    for (const p of this.props) if (!this.venueAt(p.x, p.z, p.r)) this.obstacles.add(p.x, p.z, p.r);
+    this.opened = true;
+    const before = new Set(this.group.children);
+    openVenues(this, this.kit());
+    for (const v of this.venues) this.pois.push(v.door.clone(), v.door.clone().add(new THREE.Vector3(2, 0, 1)));
+    for (const o of this.group.children) if (!before.has(o)) o.traverse((m) => (m as THREE.Mesh).isMesh && this.fixtures.push(m as THREE.Mesh));
+    this.buildGrass();
+  }
+
+  /** The venues have been built: what is added now is meant to be where it is. */
+  opened = false;
+  /** What was taken away to make room for them. */
+  private readonly cleared: Keep[] = [];
+
+  /** Whether something `r` across has to go, as it would reach into a venue. */
+  gives(x: number, z: number, r: number): boolean {
+    if (!this.venueAt(x, z, Math.min(r, 9) * 0.85)) return false;
+    this.cleared.push({ x, z, r: Math.min(r, 9) });
+    return true;
+  }
+
+  /** The middles of the paths that lead to the venues. */
+  readonly paths: { x: number; z: number }[] = [];
+
+  /** Whether a point is on a path or a venue's grounds, or within `margin` of them: not a place to build. */
+  paved(x: number, z: number, margin = 0): boolean {
+    return this.venueAt(x, z, margin) !== null || this.paths.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (1.3 + margin) ** 2);
   }
 
   private readonly fixtures: THREE.Mesh[] = [];
 
   /** Join the ornaments that never move into fewer draws. Once, before the first picture. */
   settle(): void {
-    fuse(this.group, this.fixtures.splice(0), (t) => {
+    const here = (o: THREE.Object3D | null): boolean => !!o && (o === this.group || here(o.parent));
+    fuse(this.group, this.fixtures.splice(0).filter(here), (t) => {
       for (const a of this.animated) a(t, 0);
     });
+  }
+
+  /**
+   * Make solid what stands here and isn't yet (footprints.ts), and what has `grown` here. Once everything is in its place; the
+   * places people go to stay open, and whatever would cut somebody off from where they go is left out.
+   */
+  firm(grown: readonly { x: number; z: number; r: number }[]): void {
+    const venues = this.venues.flatMap((v) => [v.door, ...[...v.seats, ...v.marks, ...v.posts, ...v.counters].map((s) => s.pos), ...[...v.seats, ...v.marks].flatMap((s) => s.via)]);
+    const keep = [this.shrine, this.plaza, this.training, ...this.homes.flatMap((h) => [h.door, h.inside]), ...this.spots.map((s) => s.pos), ...this.gates.map((g) => g.pos), ...venues];
+    // What goes about is told by looking twice. (What turns on the spot is as solid as the rest.)
+    const places = [1.3, 8.9].map((t) => {
+      for (const a of this.animated) a(t, 0);
+      this.group.updateWorldMatrix(true, true);
+      const at = new Map<THREE.Object3D, string>();
+      this.group.traverse((o) => at.set(o, o.matrixWorld.elements.slice(12, 15).map((x) => x.toFixed(2)).join()));
+      return at;
+    });
+    const found = footprints(
+      this.group,
+      { footing: (x, z) => this.footing(x, z), within: (x, z) => (x - this.center.x) ** 2 + (z - this.center.z) ** 2 < this.radius ** 2, keep },
+      this.obstacles,
+      (o) => places[0].get(o) === places[1].get(o),
+    );
+    found.push(...grown);
+    const open = keep.filter((p) => this.reach.has(p.x, p.z));
+    for (const s of found) this.obstacles.add(s.x, s.z, s.r);
+    const mine = new Set(found.map((s) => `${s.x} ${s.z} ${s.r}`));
+    for (const near of [2.5, 5, 9]) {
+      this.reached = null;
+      const cut = open.filter((p) => !this.reach.has(p.x, p.z));
+      if (!cut.length) break;
+      this.obstacles.clear((s) => mine.has(`${s.x} ${s.z} ${s.r}`) && cut.some((p) => (p.x - s.x) ** 2 + (p.z - s.z) ** 2 < near * near));
+    }
+    this.reached = null;
   }
 
   /** Swaying meadows in the realms that grow things. Own random stream: the layout above is unchanged. */
@@ -392,7 +533,7 @@ export class Realm {
   private grows(x: number, z: number): boolean {
     if (Math.hypot(x - this.center.x, z - this.center.z) < 9) return false;
     if (Math.hypot(x - this.training.x, z - this.training.z) < 8 || Math.hypot(x - this.plaza.x, z - this.plaza.z) < 10) return false;
-    if (this.sites.some((s) => Math.hypot(s.x - x, s.z - z) < s.r * 0.75)) return false;
+    if (this.sites.some((s) => Math.hypot(s.x - x, s.z - z) < s.r * 0.75) || this.paved(x, z, -0.4)) return false;
     // Patchy: thin out where a slow noise says so.
     return this.fbm(x * 0.03, z * 0.03) > -0.05 && !this.obstacles.blocked(x, z, 0.3);
   }
@@ -420,49 +561,32 @@ export class Realm {
     }
   }
 
+  /** The ground's shape, for the land outside to be joined to. */
+  soil!: THREE.BufferGeometry;
+
+  /** Lay a disc or ring over the ground at a point. */
+  lay(p: { x: number; z: number }, inner: number, outer: number, mat: THREE.Material, lift = 0.05): THREE.Mesh {
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -2;
+    mat.polygonOffsetUnits = -4;
+    const m = new THREE.Mesh(drape(disc(inner, outer), p.x, p.z, (x, z) => this.height(x, z), lift), mat);
+    m.position.set(p.x, this.height(p.x, p.z), p.z);
+    m.userData['drape'] = true;
+    m.receiveShadow = true;
+    this.group.add(m);
+    return m;
+  }
+
   private buildGround(): void {
-    // Finer than before: textures and smooth lighting show the shape of the land.
     const textured = texturesReady();
-    const rings = textured ? 96 : 46;
-    const segs = textured ? 240 : 120;
     const R = this.radius;
-    const pos: number[] = [];
-    const col: number[] = [];
-    const idx: number[] = [];
     const pal = this.palette();
-    const c = new THREE.Color();
-    const vert = (x: number, z: number) => {
-      const y = this.height(x, z) - this.center.y;
-      pos.push(x - this.center.x, y, z - this.center.z);
-      const n = this.noise((x - this.center.x) * 0.06, (z - this.center.z) * 0.06) * 0.5 + 0.5;
+    const geo = this.field!.mesh((x, y, z, c) => {
+      const n = this.noise(x * 0.06, z * 0.06) * 0.5 + 0.5;
       c.copy(pal.low).lerp(pal.high, THREE.MathUtils.clamp(y / 10 + 0.5, 0, 1) * 0.7 + n * 0.3);
-      const m = this.noise((x - this.center.x) * 0.015 + 40, (z - this.center.z) * 0.015);
+      const m = this.noise(x * 0.015 + 40, z * 0.015);
       if (m > 0.35) c.lerp(pal.accent, smooth(0.35, 0.75, m) * 0.7);
-      col.push(c.r, c.g, c.b);
-    };
-    vert(this.center.x, this.center.z);
-    for (let i = 1; i <= rings; i++) {
-      const r = (i / rings) * R;
-      for (let j = 0; j < segs; j++) {
-        const a = (j / segs) * Math.PI * 2;
-        vert(this.center.x + Math.cos(a) * r, this.center.z + Math.sin(a) * r);
-      }
-    }
-    for (let j = 0; j < segs; j++) idx.push(0, 1 + ((j + 1) % segs), 1 + j);
-    for (let i = 1; i < rings; i++) {
-      const a0 = 1 + (i - 1) * segs;
-      const a1 = 1 + i * segs;
-      for (let j = 0; j < segs; j++) {
-        const j1 = (j + 1) % segs;
-        idx.push(a0 + j, a0 + j1, a1 + j);
-        idx.push(a0 + j1, a1 + j1, a1 + j);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
+    });
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05, flatShading: true });
     const gridColor = new THREE.Color(this.def.color).multiplyScalar(1.4);
     const uniforms = this.gridUniforms;
@@ -497,6 +621,7 @@ export class Realm {
     mesh.position.copy(this.center);
     mesh.receiveShadow = true;
     mesh.userData['far'] = mesh.userData['ground'] = true;
+    this.soil = geo;
     this.group.add(mesh);
 
     // A faint line of light marks the border.

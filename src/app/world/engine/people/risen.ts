@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { reshape, reshapeClip } from './proportions';
 
 /** Models are packed with gltfpack (meshopt compression); every loader needs the decoder. */
 function newLoader(): GLTFLoader {
@@ -16,7 +17,7 @@ function newLoader(): GLTFLoader {
 
 const BODIES = ['minion', 'warrior', 'mage', 'rogue'];
 /** The models are about 2.2-2.6 units tall; this brings a Minion to about 1.8 m. */
-const SCALE = 0.82;
+export const BODY_SCALE = 0.82;
 
 let protos: THREE.Object3D[] = [];
 const clips = new Map<string, THREE.AnimationClip>();
@@ -51,6 +52,7 @@ export function raceModelReady(race: string): boolean {
 }
 
 function prepare(scene: THREE.Object3D): THREE.Object3D {
+  reshape(scene);
   scene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
@@ -97,8 +99,13 @@ export function loadRisen(base = '/models/risen'): Promise<boolean> {
         loader.loadAsync(`${base}/risen-anims.glb`),
         ...BODIES.map((b) => loader.loadAsync(`${base}/${b}.glb`)),
       ]);
-      for (const c of anims.animations) clips.set(c.name, c);
       protos = bodies.map((g) => prepare(g.scene));
+      const parents = new Map<string, string>();
+      protos[0].traverse((o) => parents.set(o.name, o.parent?.name ?? ''));
+      for (const c of anims.animations) {
+        reshapeClip(c, parents);
+        clips.set(c.name, c);
+      }
       return true;
     } catch (e) {
       console.warn('Risen models unavailable, using procedural bodies instead.', e);
@@ -109,16 +116,34 @@ export function loadRisen(base = '/models/risen'): Promise<boolean> {
   return loading;
 }
 
+/** A body of its own to pose (not on show), by its model's name. */
+export function bodyNamed(name: string): THREE.Object3D | null {
+  for (const list of raceProtos.values()) {
+    const p = list.find((x) => x.userData['body'] === name);
+    if (p) return cloneSkinned(p);
+  }
+  return null;
+}
+
+export const clipNamed = (name: RisenClip): THREE.AnimationClip | undefined => clips.get(name);
+
 export type RisenClip =
   | 'Idle' | 'Idle_B' | 'Walking_D_Skeletons' | 'Walking_A' | 'Running_A' | 'Interact' | 'Cheer' | 'Taunt'
   | 'Sit_Floor_Idle' | 'Lie_Idle' | 'Hit_A' | 'Death_C_Skeletons' | 'Skeletons_Awaken_Floor' | 'Spellcasting' | 'PickUp';
 
 const ONCE = new Set<RisenClip>(['Death_C_Skeletons', 'Skeletons_Awaken_Floor', 'Hit_A', 'PickUp']);
 
-/** One animated model body: a Risen, or (given a living race) one of that race's citizens. */
 /** Clips that go by steps. */
 const STEPS = /^(Walking|Running)/;
 
+/** Geometry and materials are shared, but every body has bones of its own, kept in a texture. */
+export function freeBones(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).skeleton.dispose();
+  });
+}
+
+/** One animated model body: a Risen, or (given a living race) one of that race's citizens. */
 export class RisenBody {
   readonly root: THREE.Object3D;
   /** The model's name, such as "elf_mage" (empty for the Risen). */
@@ -136,7 +161,7 @@ export class RisenBody {
     this.root = cloneSkinned(proto);
     this.body = String(proto.userData['body'] ?? '');
     const [sx, sy, sz] = (race && RACE_SHAPE[race]) || [1, 1, 1];
-    this.root.scale.set(SCALE * sx, SCALE * sy, SCALE * sz);
+    this.root.scale.set(BODY_SCALE * sx, BODY_SCALE * sy, BODY_SCALE * sz);
     this.mixer = new THREE.AnimationMixer(this.root);
     this.play('Idle', 0);
   }
@@ -184,5 +209,6 @@ export class RisenBody {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.root);
     this.root.removeFromParent();
+    freeBones(this.root);
   }
 }

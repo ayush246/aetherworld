@@ -8,12 +8,15 @@
  * Geometry is batched into one InstancedMesh per (shape, material) per realm.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { registerNightGlow } from '../nature/daynight';
 import { swayMaterial } from '../nature/wind';
 import type { Theme } from './realm';
 import { glowMat } from '../drawing/effects';
 import { model } from '../drawing/models';
+import type { Stuff } from '../drawing/props';
 import { surfaced, type Surface } from '../drawing/surfaces';
+import { feather } from './ground';
 import type { PartRef } from './structures';
 
 export type SiteKind = 'village' | 'castle';
@@ -65,6 +68,8 @@ export interface Kit {
   solid(x: number, z: number, r: number): void;
   /** True if a circle of radius r at (x, z) touches no solid. */
   free(x: number, z: number, r: number): boolean;
+  /** Lay a disc or ring over the ground, following it. */
+  lay(p: { x: number; z: number }, inner: number, outer: number, mat: THREE.Material, lift?: number): THREE.Mesh;
   /** A free point between minR and maxR from the realm centre, clear of sites and solids. */
   place(minR: number, maxR: number, clearance: number): THREE.Vector3 | null;
   animate(fn: (t: number, dt: number) => void): void;
@@ -106,13 +111,13 @@ export const STYLES: Record<Theme, Style> = {
 };
 
 // Shared unit shapes (never disposed: realms live as long as the world).
-const BOX = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-const CYL = new THREE.CylinderGeometry(1, 1, 1, 10).translate(0, 0.5, 0);
-const CONE = new THREE.ConeGeometry(1, 1, 10).translate(0, 0.5, 0);
+export const BOX = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+export const CYL = new THREE.CylinderGeometry(1, 1, 1, 10).translate(0, 0.5, 0);
+export const CONE = new THREE.ConeGeometry(1, 1, 10).translate(0, 0.5, 0);
 const PYRAMID = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0);
 const DOME = new THREE.SphereGeometry(0.5, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2);
 const ROCK = new THREE.DodecahedronGeometry(1, 0);
-const GABLE = (() => {
+export const GABLE = (() => {
   const s = new THREE.Shape();
   s.moveTo(-0.5, 0);
   s.lineTo(0.5, 0);
@@ -123,20 +128,20 @@ const GABLE = (() => {
 const BANNER = new THREE.PlaneGeometry(1.4, 3.6, 1, 6);
 
 /** A library part, or the plain shape it stands in for (both fill the same unit frame). */
-const shape = (name: string, plain: THREE.BufferGeometry): THREE.BufferGeometry => model(name) ?? plain;
+export const shape = (name: string, plain: THREE.BufferGeometry): THREE.BufferGeometry => model(name) ?? plain;
 
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 
-function mtx(x: number, y: number, z: number, sx: number, sy: number, sz: number, yaw = 0, pitch = 0, roll = 0): THREE.Matrix4 {
+export function mtx(x: number, y: number, z: number, sx: number, sy: number, sz: number, yaw = 0, pitch = 0, roll = 0): THREE.Matrix4 {
   _q.setFromEuler(_e.set(pitch, yaw, roll, 'YXZ'));
   return new THREE.Matrix4().compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
 }
 
 /** Local (lx, lz) of a thing at (x, z) turned by `yaw` → world. */
-function at(x: number, z: number, yaw: number, lx: number, lz: number): [number, number] {
+export function at(x: number, z: number, yaw: number, lx: number, lz: number): [number, number] {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   return [x + lx * c + lz * s, z - lx * s + lz * c];
@@ -146,7 +151,7 @@ function at(x: number, z: number, yaw: number, lx: number, lz: number): [number,
  * Collects matrices per (shape, material) and turns each set into one InstancedMesh.
  * Pieces put between begin() and end() are remembered as one destructible building.
  */
-class Batch {
+export class Batch {
   private readonly sets = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.Material; ms: THREE.Matrix4[]; shadow: boolean; trim?: boolean }>();
   private current: { key: string; index: number }[] | null = null;
   private readonly pending: { refs: { key: string; index: number }[]; pos: THREE.Vector3; r: number; home: Home | null }[] = [];
@@ -173,6 +178,29 @@ class Batch {
     if (this.current?.length) this.pending.push({ refs: this.current, pos, r, home });
     this.current = null;
   }
+  /**
+   * Everything put so far as one piece per material, in the axes of `home`: for what stands
+   * together, never moves and can't be knocked down.
+   */
+  bake(kit: Kit, home: THREE.Matrix4): void {
+    const into = home.clone().invert();
+    const piles = new Map<string, { mat: THREE.Material; shadow: boolean; geos: THREE.BufferGeometry[] }>();
+    const m = new THREE.Matrix4();
+    for (const { geo, mat, ms, shadow } of this.sets.values()) {
+      const plain = geo.index ? geo.toNonIndexed() : geo.clone();
+      for (const name of Object.keys(plain.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') plain.deleteAttribute(name);
+      const key = `${mat.uuid} ${shadow} ${'uv' in plain.attributes}`;
+      let pile = piles.get(key);
+      if (!pile) piles.set(key, (pile = { mat, shadow, geos: [] }));
+      for (const x of ms) pile.geos.push(plain.clone().applyMatrix4(m.multiplyMatrices(into, x)));
+      plain.dispose();
+    }
+    for (const { mat, shadow, geos } of piles.values()) {
+      kit.instanced(mergeGeometries(geos), mat, [home.clone()], shadow);
+      for (const g of geos) g.dispose();
+    }
+    this.sets.clear();
+  }
   flush(kit: Kit): void {
     const meshes = new Map<string, THREE.InstancedMesh>();
     for (const [key, s] of this.sets) {
@@ -187,11 +215,12 @@ class Batch {
   }
 }
 
-interface Mats {
+export interface Mats {
   wall: THREE.MeshStandardMaterial;
   roof: THREE.MeshStandardMaterial;
   trim: THREE.MeshStandardMaterial;
   stone: THREE.MeshStandardMaterial;
+  paving: THREE.MeshStandardMaterial;
   dark: THREE.MeshStandardMaterial;
   wood: THREE.MeshStandardMaterial;
   window: THREE.Material;
@@ -201,7 +230,7 @@ interface Mats {
 }
 
 const matCache = new Map<Theme, Mats>();
-function mats(theme: Theme): Mats {
+export function mats(theme: Theme): Mats {
   let m = matCache.get(theme);
   if (m) return m;
   const st = STYLES[theme];
@@ -214,6 +243,7 @@ function mats(theme: Theme): Mats {
     roof: surfaced(std(st.roof, 0.8, metallic ? 0.5 : 0.05), roof),
     trim: std(st.trim, 0.7, 0.2),
     stone: surfaced(std(st.stone, 0.9), metallic ? 'plate' : 'blocks'),
+    paving: surfaced(new THREE.MeshStandardMaterial({ color: st.stone, roughness: 0.95, vertexColors: true, transparent: true, depthWrite: false }), metallic ? 'plate' : 'blocks'),
     dark: surfaced(std(0x1a1614, 0.9), 'planks'),
     wood: surfaced(std(0x5a3e28, 0.9), 'planks', 0.7),
     window: nightGlow(glowMat(st.glow, 1.7)),
@@ -223,6 +253,20 @@ function mats(theme: Theme): Mats {
   };
   matCache.set(theme, m);
   return m;
+}
+
+/** What a town makes things of that come from elsewhere: watchtowers, crates, piles of stone. */
+export function townStuff(theme: Theme): (stuff: Stuff) => THREE.Material {
+  const m = mats(theme);
+  const made: Record<Stuff, THREE.Material> = { stone: m.stone, plaster: m.wall, wood: m.wood, roof: m.towerRoof, colour: m.canopy[0] };
+  return (stuff) => made[stuff];
+}
+
+/** Paving that thins out into the ground round it. */
+export function pave(kit: Kit, at: { x: number; z: number }, r: number): void {
+  const square = kit.lay(at, 0, r, mats(kit.theme).paving, 0.03);
+  feather(square.geometry, r, 2.6);
+  square.renderOrder = -2;
 }
 
 /** Lowest ground under a footprint, so nothing floats on a slope. */
@@ -252,7 +296,7 @@ function solidRect(kit: Kit, x: number, z: number, yaw: number, w: number, d: nu
 
 // ------------------------------------------------------------------ houses
 
-function house(kit: Kit, b: Batch, m: Mats, st: Style, x: number, z: number, yaw: number, w: number, d: number, h: number): void {
+export function house(kit: Kit, b: Batch, m: Mats, st: Style, x: number, z: number, yaw: number, w: number, d: number, h: number): void {
   const rk = st.roofKind;
   const round = rk === 'dome';
   const y = floor(kit, x, z, Math.max(w, d) * 0.5) - 0.15;
@@ -327,13 +371,8 @@ export function buildVillage(kit: Kit, site: Site): void {
   const b = new Batch();
   const { x: cx, z: cz, y: cy } = site;
   // Paved square.
-  const square = new THREE.Mesh(new THREE.CircleGeometry(7, 28).rotateX(-Math.PI / 2), m.stone);
-  square.position.set(cx, cy + 0.05, cz);
-  square.receiveShadow = true;
-  kit.add(square);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(6.8, 7.1, 40).rotateX(-Math.PI / 2), glowMat(st.glow, 1.2, 0.7));
-  ring.position.set(cx, cy + 0.07, cz);
-  kit.add(ring);
+  pave(kit, site, 9.5);
+  kit.lay(site, 6.8, 7.1, glowMat(st.glow, 1.2, 0.7), 0.07);
   // Well.
   b.put('well', shape('well', CYL), m.stone, mtx(cx, cy - 0.2, cz, 1.1, 1.1, 1.1));
   b.put('wellw', CYL, glowMat(st.glow, 1.4, 0.8), mtx(cx, cy + 0.85, cz, 0.85, 0.06, 0.85), false);
@@ -653,7 +692,7 @@ export function buildBoulders(kit: Kit, n: number): void {
       const ss = j ? s * 0.5 : s;
       const x = p.x + (j ? (kit.rand() - 0.5) * s * 2.2 : 0);
       const z = p.z + (j ? (kit.rand() - 0.5) * s * 2.2 : 0);
-      const y = kit.height(x, z) - ss * 0.25;
+      const y = floor(kit, x, z, ss * 0.7) - ss * 0.2;
       b.put(`boulder${(i + j) % 3}`, shape(`rock${(i + j) % 3}`, ROCK), m.stone, mtx(x, y, z, ss * (1 + kit.rand() * 0.4), ss * (0.6 + kit.rand() * 0.4), ss * (1 + kit.rand() * 0.4), kit.rand() * 6, kit.rand() * 0.4));
       kit.solid(x, z, ss * 0.95);
     }

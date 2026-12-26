@@ -1,6 +1,7 @@
 /** What the powers panel shows (factions, wars, ships, wildlife), and flying to any of it. */
-import type { Ctx, PowersView, VesselView } from './ctx';
+import type { Ctx, LairView, PowersView, VesselView } from './ctx';
 import type { Director } from './director';
+import { squad } from './hollow/squads';
 import { SPECIES, type SpeciesId } from './nature/ecology';
 import { factionById, FACTIONS } from './society/factions';
 import type { Ship } from './ships/pirates';
@@ -30,8 +31,30 @@ export function powersView(ctx: Ctx): PowersView {
     pirates: ships.filter((s) => s.pirate).map(vessel),
     navy: ships.filter((s) => !s.pirate).map(vessel),
     sky: (ctx.sky?.ships ?? []).map((s, i) => ({ key: `sky:${i}`, name: `${s.faction.name} skyship`, under: s.faction.name, css: s.faction.css, activity: s.activity, hull: 1 })),
+    places: sim.outings.view(),
+    ventures: sim.ventures.view(),
+    lairs: lairs(ctx),
     wild: ctx.wild?.view() ?? [],
   };
+}
+
+const OUTLAW = '#ffb45a';
+const GLASS = '#ff5a6e';
+const OLD = '#a8d8ff';
+
+function lairs(ctx: Ctx): LairView[] {
+  const { lairs: all, time } = ctx.sim;
+  const near = (r: { def: { name: string } }, far: number) => `${Math.round(far)} m from ${r.def.name}`;
+  return [
+    ...all.list.map((l): LairView => ({
+      key: `lair:${l.id}`, name: l.name, what: l.camp ? 'camp' : 'glass', realm: near(l.near, l.far), css: l.camp ? OUTLAW : GLASS,
+      text: l.back ? 'Empty, for now' : `Held by ${l.camp ? 'outlaws' : squad(l.squad).name}`, hoard: Math.round(l.hoard), held: !l.back,
+    })),
+    ...all.sights.map((s): LairView => ({
+      key: `sight:${s.id}`, name: s.name, what: 'sight', realm: near(s.near, s.far), css: OLD,
+      text: s.bareUntil > time ? 'Searched not long ago' : 'Something may lie hidden there', hoard: 0, held: false,
+    })),
+  ];
 }
 
 /** Fly to something the panel lists. False if it is gone, or there was never such a thing. */
@@ -51,6 +74,24 @@ export function visit(ctx: Ctx, director: Director, key: string): boolean {
     const s = ctx.sky?.ships[Number(id)];
     if (!s || s.activity === 'Laid up') return false;
     director.behold(s.pos.clone().setY(s.pos.y - 3), 50, 6, `Skyship of the ${s.faction.name}`, s.pos);
+    return true;
+  }
+  if (what === 'place') {
+    const v = ctx.sim.outings.find(id);
+    if (!v) return false;
+    director.behold(v.focus.clone(), v.r + 9, v.r * 0.55 + 3, `${v.name} · ${v.label} of ${v.realm.def.name}`);
+    return true;
+  }
+  if (what === 'lair' || what === 'sight') {
+    const l = ctx.sim.lairs[what === 'lair' ? 'list' : 'sights'].find((x) => x.id === Number(id));
+    if (!l) return false;
+    director.behold(l.pos.clone().setY(l.pos.y + 2), 30, 13, l.name);
+    return true;
+  }
+  if (what === 'venture') {
+    const v = ctx.sim.ventures.find(Number(id));
+    if (!v?.leader.alive) return false;
+    director.follow(v.leader);
     return true;
   }
   if (what === 'wild') {

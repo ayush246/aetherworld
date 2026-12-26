@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Actor } from '../actor';
+import { Actor, turn } from '../actor';
 import type { Home, Spot } from '../land/architecture';
 import type { Band } from '../society/bands';
 import { BRAIN_TICK, N_IN, N_OUT } from './brain';
@@ -14,12 +14,16 @@ import { animateLite, buildLite } from './lite';
 import { CIT_TRAITS, JOBS, MENTORS, TRAITS } from './lore';
 import { pick } from '../maths';
 import { MATTER } from '../things/matter';
-import type { Discipline } from '../powers/powers';
+import { type Discipline, disciplineById } from '../powers/powers';
+import type { Outing } from '../society/outings';
+import type { Venture } from '../society/ventures';
+import { BELT, fameOf, FOR, GEAR, type Lot, MEND, type Motive, motiveOf, nerve, PURSE, stake } from './renown';
 import type { Quest } from '../will/quest';
 import { disposeBody, dressLite, dressRig, type Look } from './race-look';
 import { MENTOR_RACES, pickRace, raceById, type RaceDef, raceName, RACES } from './races';
 import type { Gate, Realm } from '../land/realm';
 import type { ResourceNode } from '../society/resources';
+import { STRIDE } from './proportions';
 import { raceModelReady, RisenBody, type RisenClip, risenReady } from './risen';
 import { rankFor, type SavedPerson } from '../save';
 import type { Building } from '../land/structures';
@@ -28,7 +32,7 @@ import type { Thing } from '../things/things';
 import type { Transit } from './travel';
 import { dismount, updateTransit, WIELDER_PACE } from './travel';
 import { type Carry, type Tower, type Tribe, tribeName } from '../society/tribe';
-import type { Weapon } from './weapons';
+import { type Weapon, woodenSword } from './weapons';
 import { thinkWielder } from './wielder';
 import { Will } from '../will/will';
 import { type Making } from '../society/works';
@@ -43,7 +47,7 @@ export type State =
   | 'idle' | 'wander' | 'train' | 'meditate' | 'spar' | 'fight' | 'gate'
   | 'chat' | 'watch' | 'flee' | 'dead' | 'transit'
   | 'home' | 'shelter' | 'shop' | 'work' | 'rest' | 'rebuild'
-  | 'gather' | 'haul' | 'eat' | 'construct' | 'march' | 'retreat' | 'make' | 'pursue' | 'heed';
+  | 'gather' | 'haul' | 'eat' | 'construct' | 'march' | 'retreat' | 'make' | 'pursue' | 'heed' | 'outing' | 'venture';
 
 const FOOTFALL = new THREE.Vector3(0, 0.5, 0);
 
@@ -61,8 +65,8 @@ export class Person extends Actor {
   title: string;
   bio: string;
   readonly home: Realm;
-  readonly color: number;
-  readonly css: string;
+  color: number;
+  css: string;
   activity = 'Arriving';
   state: State = 'idle';
   stateT = 0;
@@ -136,11 +140,11 @@ export class Person extends Actor {
   race: RaceDef;
   /** Body scale for this person (race build, age variation, a grandmaster's presence). */
   baseScale = 1;
-  private readonly baseHp: number;
+  private baseHp: number;
   /** Racial run-speed multiplier and health regained per second (halved for fighters). */
   raceSpeed = 1;
   private raceRegen = 0;
-  private readonly baseWalk: number;
+  private baseWalk: number;
   // Visuals
   rig: Rig | null = null;
   lite: LiteRig | null = null;
@@ -156,6 +160,22 @@ export class Person extends Actor {
   /** What they are about of their own accord (deeds.ts), and when they will next think of something. */
   quest: Quest | null = null;
   willAt = 0;
+  /** What they are doing at a market, a tavern, a theatre (outings.ts), and the coins on them. */
+  outing: Outing | null = null;
+  purse = 2 + Math.floor(Math.random() * 7);
+  /** The party they are out with (ventures.ts), and the universe time before which they stay at home. */
+  venture: Venture | null = null;
+  roamAt = Math.random() * 240;
+  /** How well known they are, how good their arms are, and the draughts on their belt (renown.ts). */
+  fame = 0;
+  gear = 0;
+  draughts = 0;
+  private supAt = 0;
+  /** Universe time until which they have had enough of danger. */
+  private shakenUntil = -1;
+  /** A citizen learning to fight: which discipline, and how far along (0…1). */
+  drill: { disc: string; done: number } | null = null;
+  private stick: THREE.Mesh | null = null;
   /** What they have in their hands. */
   holding: Thing | null = null;
   private heeding: Person | null = null;
@@ -184,9 +204,9 @@ export class Person extends Actor {
 
   constructor(
     ctx: Ctx,
-    readonly kind: PersonKind,
+    public kind: PersonKind,
     realm: Realm,
-    readonly discipline: Discipline | null,
+    public discipline: Discipline | null,
     name?: string,
   ) {
     super(realm);
@@ -217,12 +237,83 @@ export class Person extends Actor {
     this.applyRace(this.race);
     if (kind !== 'citizen') {
       this.refreshTitle();
-      const plate = ctx.labels.nameplate(this.group, this.name, this.title, this.css, kind === 'mentor' ? 2.35 : 2.25);
-      this.plateSub = plate.element.querySelector('span');
-      this.plateName = plate.element.querySelector('b');
+      this.hangPlate(ctx);
     }
     this.attachHpBar(this.color, 2.05);
     ctx.scene.add(this.group);
+  }
+
+  private hangPlate(ctx: Ctx): void {
+    const plate = ctx.labels.nameplate(this.group, this.name, this.title, this.css, this.kind === 'mentor' ? 2.35 : 2.25);
+    this.plateSub = plate.element.querySelector('span');
+    this.plateName = plate.element.querySelector('b');
+  }
+
+  /** A citizen has learned to fight: from now on they are a wielder of `disc`, with what that takes. */
+  become(ctx: Ctx, disc: Discipline): void {
+    if (this.kind !== 'citizen') return;
+    this.releasePartner();
+    this.practise(false);
+    this.kind = 'wielder';
+    this.discipline = disc;
+    this.color = disc.color;
+    this.css = disc.css;
+    this.drill = null;
+    this.baseHp = 170;
+    this.baseWalk = 3.4 + Math.random() * 0.8;
+    this.maxEnergy = this.energy = 100;
+    this.applyRace(this.race);
+    this.bio = this.describe(`${disc.name} wielder of ${this.home.def.name}, once ${/^[AEIOU]/.test(this.title) ? 'an' : 'a'} ${this.title.toLowerCase()}.`, pick(TRAITS));
+    this.refreshTitle();
+    this.hangPlate(ctx);
+    this.nextSpar = ctx.sim.time + 60;
+    ctx.sim.enlist(this);
+    this.setState('idle', 'A fighter at last');
+  }
+
+  /** Take a wooden sword to the training ground, or put it away. */
+  private practise(on: boolean): void {
+    if (!on) {
+      this.stick?.removeFromParent();
+      this.stick = null;
+    } else if (!this.stick && this.risenBody) this.stick = woodenSword(this.risenBody.root);
+  }
+
+  // ------------------------------------------------------------ what moves them
+
+  private lot(): Lot {
+    return { health: this.hp / this.maxHp, hunger: this.hunger, purse: this.purse, fame: this.fame, shaken: this.shakenUntil > 0, is: (t) => this.will.is(t) };
+  }
+
+  /** Money, a name, or staying alive: what weighs most with them now. */
+  motive(): Motive {
+    return motiveOf(this.lot());
+  }
+
+  /** What they and another would put up on a spar. */
+  stakeWith(o: Person): number {
+    return stake(this.lot(), o.lot());
+  }
+
+  earn(coins: number, fame: number): void {
+    this.purse = Math.min(PURSE, this.purse + coins);
+    this.fame += fame;
+  }
+
+  /** How much health they fall back at, with this many against them and beside them. */
+  nerve(foes: number, friends: number): number {
+    return this.shakenUntil > 0 ? 0.42 : nerve(this.will.is('bold'), foes, friends);
+  }
+
+  /** Drink a draught, if there is one. */
+  sup(ctx: Ctx): boolean {
+    if (!this.draughts || ctx.sim.time < this.supAt) return false;
+    this.draughts--;
+    this.supAt = ctx.sim.time + 14;
+    this.hp = Math.min(this.maxHp, this.hp + this.maxHp * MEND);
+    this.wave = 0.6;
+    if (this.camDist < 90) ctx.glow.emit({ pos: this.center, count: 26, spread: 0.5, speed: 1.2, vel: new THREE.Vector3(0, 2, 0), color: 0x7affa0, size: 0.3, life: 0.9, intensity: 3, sprite: 'star' });
+    return true;
   }
 
   get isWielder(): boolean {
@@ -322,7 +413,8 @@ export class Person extends Actor {
       discName: this.discipline?.name ?? null,
       css: this.css,
       home: this.home.def.id,
-      realm: this.realm.def.id,
+      // Whoever is out in the open country is at home again when the universe resumes.
+      realm: (this.realm.isWilds ? this.home : this.realm).def.id,
       name: this.name,
       race: this.race.id,
       bio: this.bio,
@@ -331,6 +423,11 @@ export class Person extends Actor {
       losses: this.losses,
       kills: this.kills,
       traveled: this.traveled,
+      coins: this.purse,
+      fame: this.fame || undefined,
+      belt: this.draughts || undefined,
+      gear: this.gear || undefined,
+      drill: this.drill ? [this.drill.disc, +this.drill.done.toFixed(3)] : undefined,
       will: this.will.save(),
     };
   }
@@ -358,6 +455,12 @@ export class Person extends Actor {
     this.losses = sp.losses | 0;
     this.kills = sp.kills | 0;
     this.traveled = sp.traveled | 0;
+    if (typeof sp.coins === 'number' && sp.coins >= 0) this.purse = Math.min(PURSE, Math.floor(sp.coins));
+    // Fighters from before there was fame are known for what they had already done.
+    this.fame = Number.isFinite(sp.fame) ? Math.max(0, sp.fame!) : this.isWielder ? Math.round(this.wins * 0.6 + this.kills * 0.1) : 0;
+    this.draughts = Math.min(BELT, Math.max(0, sp.belt! | 0));
+    this.gear = Math.min(GEAR.length - 1, Math.max(0, sp.gear! | 0));
+    if (this.kind === 'citizen' && Array.isArray(sp.drill) && disciplineById(sp.drill[0])) this.drill = { disc: sp.drill[0], done: Math.min(0.99, Math.max(0, Number(sp.drill[1]) || 0)) };
     this.realm = realm;
     this.plan = null;
     const p = this.kind === 'mentor' && realm === this.home ? realm.shrine.clone() : realm.randomPoint(14);
@@ -482,10 +585,11 @@ export class Person extends Actor {
     // Hunger: everyone but the grandmasters must eat; the starving waste away.
     if (this.kind !== 'mentor') {
       const was = this.hunger;
-      this.hunger = Math.min(1.2, this.hunger + (dt / (this.kind === 'citizen' ? HUNGER_CITIZEN : HUNGER_WIELDER)) * (this.hidden ? 0.5 : 1));
+      this.hunger = Math.min(1.2, this.hunger + (dt / (this.kind === 'citizen' ? HUNGER_CITIZEN : HUNGER_WIELDER)) * (this.hidden ? 0.5 : this.realm.isWilds ? 0.3 : 1)); // whoever is out in the country lives off it
       if (was < 1 && this.hunger >= 1) ctx.sim.society.stats.starving++;
     }
     const starving = this.hunger >= 1;
+    if (this.shakenUntil > 0 && ctx.sim.time > this.shakenUntil) this.shakenUntil = -1;
     if (starving) {
       this.hp -= (this.kind === 'citizen' ? 0.35 : 0.5) * dt;
       if (this.hp <= 0) {
@@ -504,12 +608,12 @@ export class Person extends Actor {
     if (this.dash) {
       this.pos.addScaledVector(this.dash, dt);
       this.clampInside(2);
-      this.pos.y = this.realm.height(this.pos.x, this.pos.z);
+      this.tread(dt);
     } else if (!this.held && this.stun <= 0 && !this.airborne) {
       this.stateT += dt;
       if (this.kind === 'citizen') thinkCitizen(this, ctx, dt);
       else thinkWielder(this, ctx, dt);
-      this.avoidObstacles();
+      if (!this.perched) this.avoidObstacles();
     }
 
     // Weapon visual.
@@ -534,19 +638,19 @@ export class Person extends Actor {
     if (seen && this.camDist < 140) {
       if (this.rig) {
         animateRig(this.rig, {
-          speed: this.speedNow,
+          speed: this.perched ? 0 : this.speedNow,
           airborne: this.airborne,
-          cast: Math.min(1, this.castPose * 1.6 + this.swing + (this.holding ? 0.35 : 0)),
+          cast: Math.min(1, this.castPose * 1.6 + this.swing + (this.holding ? 0.35 : 0) + (this.perched && this.wave > 0 ? 0.8 : 0)),
           hover: this.kind === 'mentor',
           dt,
           time: ctx.time + this.id,
           pose: this.discipline?.pose,
           cape: this.camDist < 45,
-          sit: this.state === 'meditate' && this.stateT > 1.5 && this.speedNow < 0.5,
+          sit: this.perched || (this.state === 'meditate' && this.stateT > 1.5 && this.speedNow < 0.5),
         });
         if (this.swing > 0) this.rig.torso.rotation.y = Math.sin(this.swing * Math.PI) * -0.9;
       } else if (this.lite) {
-        animateLite(this.lite, this.speedNow, dt, ctx.time, this.wave, this.state === 'flee' ? 1 : 0, false, this.holding !== null);
+        animateLite(this.lite, this.perched ? 0 : this.speedNow, dt, ctx.time, this.wave, this.state === 'flee' ? 1 : 0, false, this.holding !== null);
       } else if (this.risenBody) {
         const [clip, speed] = this.risenClip();
         this.risenBody.play(clip, 0.3, speed);
@@ -572,12 +676,16 @@ export class Person extends Actor {
   /** Which clip a Risen plays for what it is doing, and how fast. */
   private risenClip(): [RisenClip, number] {
     const v = this.speedNow;
+    if (this.perched) return this.wave > 0 && this.outing?.mount === -1 ? ['Cheer', 1] : ['Sit_Floor_Idle', 1];
     // Not back and forth between walk and run at the border.
-    if (v > (this.risenBody?.playing === 'Running_A' ? 2.8 : 3.4)) return ['Running_A', Math.min(1.5, v / 5)];
-    if (v > 0.3) return [this.race.model ? 'Walking_D_Skeletons' : 'Walking_A', Math.min(1.6, Math.max(0.6, v / 2))];
+    if (v > (this.risenBody?.playing === 'Running_A' ? 2.8 : 3.4)) return ['Running_A', Math.min(1.5, v / (5 * STRIDE))];
+    if (v > 0.3) return [this.race.model ? 'Walking_D_Skeletons' : 'Walking_A', Math.min(1.6, Math.max(0.6, v / (2 * STRIDE)))];
     if (this.wave > 0) return ['Cheer', 1];
     switch (this.state) {
       case 'rest': return ['Sit_Floor_Idle', 1];
+      // Cut, thrust, and a word with oneself about it.
+      case 'train': return [this.stateT % 5 < 3.6 ? 'Interact' : 'Taunt', 1.5];
+      case 'venture': return [this.stateT % 6 < 2 ? 'Interact' : 'Idle_B', 0.9];
       case 'watch': return ['Cheer', 0.8];
       case 'work': return ['Interact', 0.7];
       case 'rebuild':
@@ -588,6 +696,11 @@ export class Person extends Actor {
       case 'heed':
       case 'pursue':
       case 'chat': return [this.stateT % 6 < 3 ? 'Interact' : 'Idle_B', 0.8];
+      case 'outing': {
+        const o = this.outing;
+        if (o?.role === 'perform' && o.show?.phase === 'on') return [(['Interact', 'Taunt', 'Spellcasting', 'Interact'] as const)[Math.floor(this.stateT / 3 + this.id) % 4], 0.8];
+        return [o?.role === 'keep' || o?.spot ? (this.stateT % 7 < 3 ? 'Interact' : 'Idle_B') : 'Idle', 0.8];
+      }
       case 'flee': return ['Running_A', 1.2];
       default: return [this.id % 2 ? 'Idle' : 'Idle_B', 1];
     }
@@ -599,14 +712,41 @@ export class Person extends Actor {
     }
   }
 
+  /** Sit down here. */
+  perch(): void {
+    this.perched = true;
+    this.vel.set(0, 0, 0);
+    if (this.weapon) this.sheatheT = 7;
+  }
+
+  /** Settle into a seat, or keep up with one that moves. */
+  sitAt(at: THREE.Vector3, yaw: number, dt: number): void {
+    const near = this.pos.distanceToSquared(at) < 0.04;
+    if (near) this.pos.copy(at);
+    else this.pos.lerp(at, 1 - Math.exp(-7 * dt));
+    this.yaw += turn(this.yaw, yaw) * Math.min(1, dt * 7);
+  }
+
   setState(s: State, activity?: string): void {
+    if (this.outing && s !== 'outing') this.leaveOuting();
     if (this.state === 'gather' && s !== 'gather' && this.node) {
       this.node.claimed = Math.max(0, this.node.claimed - 1);
       this.node = null;
     }
+    if (this.kind === 'citizen' && (s === 'train') !== (this.stick !== null)) this.practise(s === 'train');
     this.state = s;
     this.stateT = 0;
     if (activity) this.activity = activity;
+  }
+
+  /** Give up their seat, counter or part. */
+  private leaveOuting(): void {
+    const o = this.outing!;
+    this.outing = null;
+    this.perched = false;
+    if (o.seat?.by === this) o.seat.by = null;
+    if (o.spot?.worker === this) o.spot.worker = null;
+    o.show?.crowd.delete(this);
   }
 
   /** Walk in a direction without turning (for strafing / backing off). */
@@ -629,7 +769,7 @@ export class Person extends Actor {
   }
 
   private avoidObstacles(): void {
-    this.realm.obstacles.pushOut(this.pos, this.radius);
+    this.realm.obstacles.pushOut(this.pos, this.girth);
   }
 
   go(target: THREE.Vector3, speed: number, dt: number): number {
@@ -647,7 +787,7 @@ export class Person extends Actor {
     const a = Math.random() * Math.PI * 2;
     const rr = rMin + Math.random() * (rMax - rMin);
     const p = new THREE.Vector3(c.x + Math.cos(a) * rr, 0, c.z + Math.sin(a) * rr);
-    if (!this.realm.contains(p.x, p.z, 6)) p.lerp(this.realm.center, 0.3);
+    if (!this.realm.contains(p.x, p.z, 6)) p.lerp(this.realm.isWilds ? c : this.realm.center, this.realm.isWilds ? 1 : 0.3);
     p.y = this.realm.height(p.x, p.z);
     return p;
   }
@@ -697,7 +837,7 @@ export class Person extends Actor {
 
   /** Send this wielder to another realm with a reason shown in the HUD. */
   summonTo(ctx: Ctx, dest: Realm, why: string): void {
-    if (!this.alive || this.transit || this.realm === dest || this.state === 'fight') return;
+    if (!this.alive || this.transit || this.venture || this.realm === dest || this.state === 'fight') return;
     if (this.duelWith) ctx.sim.endDuel(this, this.duelWith as Person, null);
     this.plan = dest;
     this.planWhy = why;
@@ -849,6 +989,7 @@ export class Person extends Actor {
 
   die(ctx: Ctx): void {
     this.alive = false;
+    if (this.outing) this.leaveOuting();
     this.releasePartner();
     this.duelWith = null;
     this.target = null;
@@ -861,6 +1002,10 @@ export class Person extends Actor {
     this.letGo();
     this.quest = null;
     this.making = null;
+    this.practise(false);
+    // Once burned: they keep out of trouble for a while, and part of what they had on them is gone.
+    this.shakenUntil = ctx.sim.time + 200;
+    this.purse -= Math.floor(this.purse * 0.15);
     if (this.node) {
       this.node.claimed = Math.max(0, this.node.claimed - 1);
       this.node = null;
@@ -962,6 +1107,7 @@ export class Person extends Actor {
       weapon: this.discipline ? this.discipline.weaponName : null,
       tribe: [tribeName(this.home.def.id), nativeFaction(this.home.def.id)?.name].filter(Boolean).join(' · '),
       hunger: this.kind === 'mentor' ? 0 : Math.min(1, this.hunger),
+      coins: this.kind === 'mentor' ? 0 : this.purse,
       carrying: this.carry ? `${this.carry.amount} ${this.carry.kind}` : null,
       band: this.band ? this.band.label : null,
       holding: this.holding ? MATTER[this.holding.kind].what : null,
@@ -971,6 +1117,12 @@ export class Person extends Actor {
       rivals: this.will.rivals().slice(0, 2),
       memory: this.will.memories[0]?.text ?? null,
       thought: this.will.thought || null,
+      fame: fameOf(this.fame),
+      famed: Math.round(this.fame),
+      motive: this.kind === 'mentor' ? null : FOR[this.motive()],
+      gear: this.gear ? GEAR[this.gear].name : null,
+      draughts: this.draughts,
+      training: this.drill ? { disc: disciplineById(this.drill.disc)?.name ?? '', done: this.drill.done } : null,
     };
   }
 

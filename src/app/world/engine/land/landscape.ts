@@ -10,6 +10,7 @@ import { STYLES } from './architecture';
 import { registerNightGlow } from '../nature/daynight';
 import { glowMat } from '../drawing/effects';
 import { crown, leafMaterial, Meadow, type Sod } from './foliage';
+import { RINGS, SEGMENTS } from './ground';
 import { APRON, CITY, REALM, ROAD, SEA, SIZE, STEP, N, WATER, type City, type Land } from './land';
 import { smooth } from '../maths';
 import { model } from '../drawing/models';
@@ -17,9 +18,11 @@ import type { Realm, Theme } from './realm';
 import { surfaced } from '../drawing/surfaces';
 import { texturedGround } from './terrain';
 import { Water, waterLight } from './water';
+import type { Obstacles } from './obstacles';
+import { Townsfolk } from './townsfolk';
+import { rng, TILE, trees } from './woods';
 
 /** Grid cells along one side of a ground tile. */
-const TILE = 64;
 const TILES = (N - 1) / TILE;
 /** Tiles are drawn with every 1st, 2nd, 4th or 8th grid point, by distance. */
 const DETAIL: [number, number][] = [[430, 1], [950, 2], [2000, 4], [Infinity, 8]];
@@ -50,27 +53,16 @@ interface Town {
   near: THREE.Group;
   /** Plain stand-ins for what `near` shows in detail. */
   plain: THREE.Group;
-  folk: { body: THREE.InstancedMesh; head: THREE.InstancedMesh; who: { r: number; a: number; from: number; span: number; v: number; s: number }[] };
+  folk: Townsfolk | null;
   sails: THREE.Mesh | null;
 }
 
-const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _e = new THREE.Euler();
 const mtx = (x: number, y: number, z: number, sx: number, sy: number, sz: number, yaw = 0, pitch = 0): THREE.Matrix4 =>
   new THREE.Matrix4().compose(_p.set(x, y, z), _q.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ')), _s.set(sx, sy, sz));
-
-function rng(seed: number): () => number {
-  let s = (seed * 2654435761) >>> 0 || 1;
-  return () => {
-    s ^= s << 13;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    return (s >>> 0) / 4294967296;
-  };
-}
 
 const BOX = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 
@@ -102,6 +94,8 @@ export class Landscape {
   readonly emitters: { pos: THREE.Vector3; kind: 'smoke'; rate: number }[] = [];
   private readonly tiles: Tile[] = [];
   private readonly towns: Town[] = [];
+  /** What cannot be walked through out here: houses, walls, lamps. */
+  private readonly firm: { x: number; z: number; r: number }[] = [];
   private readonly ground: THREE.MeshStandardMaterial;
   private readonly water: Water;
   private readonly boats: { obj: THREE.Object3D; x: number; z: number; t: number }[] = [];
@@ -267,8 +261,9 @@ export class Landscape {
 
   /** The skirt of ground that joins each realm's edge to the open land. */
   private buildAprons(): void {
-    const segs = 240;
-    const rings = 12;
+    // As many corners as the realm's own ground has at its rim, so that the two meet.
+    const segs = SEGMENTS;
+    const rings = 14;
     const c = this.c1;
     for (const [q, r] of this.realms.entries()) {
       const lr = this.land.realms[q];
@@ -299,6 +294,18 @@ export class Landscape {
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       g.setIndex(idx);
       g.computeVertexNormals();
+      // Lit as one surface with the realm's ground: the same slope either side of the rim.
+      const mine = g.attributes['normal'];
+      const theirs = r.soil.attributes['normal'];
+      const v = new THREE.Vector3();
+      const w = new THREE.Vector3();
+      for (let j = 0; j < segs; j++) {
+        const k = 1 + (RINGS - 1) * segs + j;
+        v.fromBufferAttribute(mine, j).add(w.fromBufferAttribute(theirs, k)).normalize();
+        mine.setXYZ(j, v.x, v.y, v.z);
+        theirs.setXYZ(k, v.x, v.y, v.z);
+      }
+      theirs.needsUpdate = true;
       const m = new THREE.Mesh(g, this.ground);
       m.receiveShadow = true;
       this.group.add(m);
@@ -346,41 +353,17 @@ export class Landscape {
 
   private plant(t: Tile): THREE.Group {
     const g = new THREE.Group();
-    const land = this.land;
-    const rand = rng(t.i * 131 + t.j * 7919 + 17);
     const kinds: Record<string, { m: THREE.Matrix4[]; c: THREE.Color[] }> = {};
-    const half = TILE * STEP * 0.5;
-    const GAP = 13;
-    const span = TILE * STEP;
-    for (let v = 0; v < span; v += GAP) {
-      for (let u = 0; u < span; u += GAP) {
-        const x = t.x - span / 2 + u + rand() * GAP;
-        const z = t.z - span / 2 + v + rand() * GAP;
-        const pick = rand();
-        const size = 0.75 + rand() * 0.75;
-        const tone = rand();
-        const yaw = rand() * 6.3;
-        // Woods and clearings.
-        const wood = land.noise(x * 0.0036 + 50, z * 0.0036) * 0.5 + 0.5;
-        const { realm, k } = land.influence(x, z);
-        const lush = realm.id === 'wild' || realm.id === 'arcane' ? 0.25 : realm.id === 'mirage' || realm.id === 'ember' || realm.id === 'circuit' ? -0.42 : 0;
-        if (pick > smooth(0.42, 0.85, wood + lush * k) * 0.8 + 0.02) continue;
-        if (land.usedAt(x, z) & (ROAD | CITY | WATER | REALM)) continue;
-        const h = land.height(x, z);
-        if (h < SEA + 2.4 || h > 118) continue;
-        const slope = Math.abs(land.height(x + 5, z) - h) + Math.abs(land.height(x, z + 5) - h);
-        if (slope > 4.2) continue;
-        const kind = h < SEA + 7 && realm.id !== 'shatter' ? 'palm' : k > 0.25 && (realm.id === 'ember' || realm.id === 'umbra') ? 'dead' : h > 34 || tone > 0.72 ? 'pine' : 'oak';
-        // In quarters, so what is behind the camera or its shadows can be skipped.
-        const s = (kinds[`${kind}${u < half ? 0 : 1}${v < half ? 0 : 1}`] ??= { m: [], c: [] });
-        s.m.push(mtx(x, h - 0.1, z, size, size * (0.85 + tone * 0.4), size, yaw));
-        const c = new THREE.Color().setHSL(kind === 'pine' ? 0.36 - tone * 0.04 : 0.23 + tone * 0.09, 0.5, kind === 'palm' ? 0.13 + tone * 0.08 : kind === 'pine' ? 0.17 + tone * 0.07 : 0.24 + tone * 0.1, THREE.SRGBColorSpace);
-        if (k > 0.1 && (realm.id === 'arcane' || realm.id === 'mind')) c.lerp(this.palettes.get(realm.id)!.accent, k * 0.45);
-        s.c.push(c);
-      }
+    for (const { kind, x, z, h, size, tone, yaw, realm, k, quarter } of trees(this.land, t.i, t.j)) {
+      // In quarters, so what is behind the camera or its shadows can be skipped.
+      const s = (kinds[`${kind}${quarter}`] ??= { m: [], c: [] });
+      s.m.push(mtx(x, h - 0.1, z, size, size * (0.85 + tone * 0.4), size, yaw));
+      const c = new THREE.Color().setHSL(kind === 'pine' ? 0.36 - tone * 0.04 : 0.23 + tone * 0.09, 0.5, kind === 'palm' ? 0.13 + tone * 0.08 : kind === 'pine' ? 0.17 + tone * 0.07 : 0.24 + tone * 0.1, THREE.SRGBColorSpace);
+      if (k > 0.1 && (realm.id === 'arcane' || realm.id === 'mind')) c.lerp(this.palettes.get(realm.id)!.accent, k * 0.45);
+      s.c.push(c);
     }
     for (const [key, s] of Object.entries(kinds)) {
-      const kind = key.slice(0, -2);
+      const kind = key.slice(0, -1);
       const parts: [THREE.BufferGeometry | null, THREE.Material, boolean][] = kind === 'dead'
         ? [[model('dead_tree'), this.crowns['dead'], false]]
         : [[model(`${kind}_trunk`), this.bark, false], [(kind === 'oak' || kind === 'pine' ? crown(kind) : null) ?? model(`${kind}_crown`) ?? FALLBACK_CROWN, this.crowns[kind], true]];
@@ -472,6 +455,7 @@ export class Landscape {
           const z = a.z - (dx / l) * side;
           const y = this.land.height(x, z);
           b.put('stone', model('waystone'), lampStone, mtx(x, y, z, 1, 1, 1, yaw));
+          this.firm.push({ x, z, r: 0.3 });
           b.put('lamp', LAMP, lamp, mtx(x, y + 2.3, z, 1, 1, 1));
         }
       }
@@ -507,6 +491,7 @@ export class Landscape {
     const { x: cx, z: cz, y: cy, r: R } = city;
     const lane = (x: number, z: number, m: number) => [[m, 0], [-m, 0], [0, m], [0, -m], [0, 0]].some(([a, c]) => land.usedAt(x + a, z + c) & (ROAD | WATER | REALM));
     const dry = (x: number, z: number) => land.height(x, z) > SEA + 2.2;
+    const firm = (x: number, z: number, r: number) => this.firm.push({ x, z, r });
 
     // Rings of houses facing the middle, taller toward it.
     const doors: THREE.Vector3[] = [];
@@ -527,6 +512,10 @@ export class Landscape {
         const yaw = Math.atan2(cx - x, cz - z) + (kind - 0.5) * 0.2;
         const wi = kind > 0.65 ? 1 : 0;
         b.put(`wall${wi}`, BOX, walls[wi], mtx(x, y, z, w, h, dd, yaw));
+        // On a slope the lower side stands on stone.
+        const [sx, sz] = [Math.sin(yaw), Math.cos(yaw)];
+        const low = Math.min(...[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([i, j]) => land.height(x + (sz * i * w + sx * j * dd) / 2, z + (sz * j * dd - sx * i * w) / 2)));
+        if (low < y) b.put('footing', BOX, stone, mtx(x, low - 0.3, z, w + 0.24, y - low + 0.5, dd + 0.24, yaw));
         const cap = kind < 0.8 ? mtx(x, y + h, z, w * 1.14, Math.min(w, dd) * 0.55, dd * 1.1, yaw) : mtx(x, y + h, z, w * 1.2, Math.min(w, dd) * 0.9, dd * 1.2, yaw);
         d.put(kind < 0.8 ? 'gable' : 'pyr', kind < 0.8 ? gable : pyramid, roof, cap);
         c0.put(kind < 0.8 ? 'gable' : 'pyr', kind < 0.8 ? PLAIN_GABLE : PLAIN_PYRAMID, roof, cap);
@@ -534,6 +523,13 @@ export class Landscape {
         const fx = Math.sin(yaw), fz = Math.cos(yaw);
         const at = (o: number, f: number): [number, number] => [x + fz * o + fx * f, z - fx * o + fz * f];
         const [dx, dz] = at(0, dd / 2 + 0.03);
+        // A round middle and four round corners fill a house well enough.
+        const m = Math.min(w, dd) / 2;
+        firm(x, z, m);
+        for (const [i, j] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+          const [px, pz] = at(i * (w / 2 - m * 0.42), j * (dd / 2 - m * 0.42));
+          firm(px, pz, m * 0.5);
+        }
         d.put('door', model('door') ?? BOX, wood, mtx(dx, y + 0.1, dz, 1.05, 2, 0.14, yaw));
         for (let fl = 0; fl * 2.7 + 2.4 < h; fl++) {
           for (const s of [-1, 1]) {
@@ -555,8 +551,14 @@ export class Landscape {
     if (big) {
       const keep = model('castle_keep');
       const kx = cx + (lane(cx, cz, 10) ? 19 : 0);
-      if (keep && !lane(kx, cz, 9)) b.put('keep', keep, stone, mtx(kx, cy - 0.3, cz, 12, 17, 12));
-    } else if (!lane(cx + 9, cz, 2)) d.put('well', model('well'), stone, mtx(cx + 9, cy - 0.1, cz, 1.2, 1.1, 1.2));
+      if (keep && !lane(kx, cz, 9)) {
+        b.put('keep', keep, stone, mtx(kx, cy - 0.3, cz, 12, 17, 12));
+        for (const [i, j] of [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]]) firm(kx + i * 4, cz + j * 4, i ? 2.8 : 6);
+      }
+    } else if (!lane(cx + 9, cz, 2)) {
+      d.put('well', model('well'), stone, mtx(cx + 9, cy - 0.1, cz, 1.2, 1.1, 1.2));
+      firm(cx + 9, cz, 1.3);
+    }
     if (big) {
       // Curtain wall and towers, open where the roads come through.
       const seg = Math.round((Math.PI * 2 * (R - 2)) / 9);
@@ -567,8 +569,10 @@ export class Landscape {
         if (lane(x, z, 6) || !dry(x, z)) continue;
         const y = land.height(x, z) - 1;
         b.put('cwall', model('castle_wall') ?? BOX, stone, mtx(x, y, z, 1.8, 7, 9.3, -a));
+        for (let k = -4; k <= 4; k++) firm(x - Math.sin(a) * k * 1.1, z + Math.cos(a) * k * 1.1, 0.95);
         if (i % 6 === 0) {
           b.put('tower', model('castle_tower'), stone, mtx(x, y, z, 2.7, 12, 2.7));
+          firm(x, z, 2.7);
           b.put('troof', model('castle_roof'), roof, mtx(x, y + 12, z, 3.1, 4.5, 3.1));
         }
       }
@@ -585,6 +589,7 @@ export class Landscape {
         if (lane(x, z, 2.5) || !dry(x, z)) continue;
         const y = land.height(x, z);
         d.put('post', model('lamp') ?? BOX, wood, mtx(x, y, z, 0.14, 3.4, 0.14));
+        firm(x, z, 0.16);
         d.put('bulb', LAMP, lampGlow, mtx(x, y + 3.6, z, 1, 1, 1));
       }
     }
@@ -607,6 +612,7 @@ export class Landscape {
         sails.castShadow = true;
         mill.add(tower, sails);
         far.add(mill);
+        firm(x, z, 3);
       }
     }
     if (city.port) this.buildHarbour(city, b, wood, stone, rand);
@@ -619,30 +625,25 @@ export class Landscape {
     square.receiveShadow = true;
     if (!(land.usedAt(cx, cz) & WATER)) far.add(square);
 
-    // Townsfolk, strolling round the streets between the rings.
-    const total = big ? 44 : 20;
-    const who: Town['folk']['who'] = [];
-    for (let i = 0; i < 400 && who.length < total; i++) {
-      const rr = (big ? 27 : 12.5) + 13.5 * Math.floor(rand() * Math.max(1, (R - 26) / 13.5));
-      const from = rand() * Math.PI * 2;
-      const span = 0.3 + rand() * 0.9;
-      let ok = true;
-      for (let q = 0; q <= 8 && ok; q++) ok = dry(cx + Math.cos(from + (span * q) / 8) * rr, cz + Math.sin(from + (span * q) / 8) * rr);
-      if (ok) who.push({ r: rr, a: rand(), from, span, v: (0.9 + rand() * 0.6) / (rr * span), s: 0.88 + rand() * 0.2 });
-    }
-    const body = new THREE.InstancedMesh(FOLK_BODY, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }), Math.max(1, who.length));
-    const head = new THREE.InstancedMesh(FOLK_HEAD, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), Math.max(1, who.length));
-    who.forEach((_, i) => {
-      body.setColorAt(i, new THREE.Color(st.canopy[i % st.canopy.length]).lerp(new THREE.Color(0x5a4a3a), 0.3 + rand() * 0.5));
-      head.setColorAt(i, new THREE.Color([0xd8a888, 0xb07850, 0x8a5a3c, 0xe8c4a4, 0x7a9a5a][Math.floor(rand() * 5)]));
+    this.towns.push({ city, far, near, plain, folk: null, sails });
+  }
+
+  /** Make what stands out here solid, and let people into the towns (once their bodies are loaded). */
+  populate(solids: Obstacles): void {
+    for (const s of this.firm.splice(0)) solids.add(s.x, s.z, s.r);
+    this.towns.forEach((w, n) => {
+      const { city } = w;
+      const big = city.r > 100;
+      const { canopy } = STYLES[city.near as Theme];
+      const rand = rng(n * 977 + 83);
+      const colors = canopy.map((c) => new THREE.Color(c).lerp(new THREE.Color(0x5a4a3a), 0.22));
+      const rings: number[] = [];
+      for (let r = big ? 27 : 12.5; r < city.r - (big ? 6 : 2); r += 13.5) rings.push(r);
+      w.folk = new Townsfolk(
+        { x: city.x, z: city.z, rings, dry: (x, z) => this.land.height(x, z) > SEA + 2.2 && !(this.land.usedAt(x, z) & WATER), height: (x, z) => this.land.height(x, z), solids },
+        big ? 48 : 24, colors, n, rand, w.near,
+      );
     });
-    for (const m of [body, head]) {
-      m.count = who.length;
-      m.castShadow = true;
-      m.frustumCulled = false;
-      near.add(m);
-    }
-    this.towns.push({ city, far, near, plain, folk: { body, head, who }, sails });
   }
 
   private buildHarbour(city: City, b: Batch, wood: THREE.Material, stone: THREE.Material, rand: () => number): void {
@@ -679,6 +680,7 @@ export class Landscape {
       if (!geo || d < city.r * 0.5 || d > 200 || land.usedAt(x, z) & ROAD) continue;
       const y = land.height(x, z);
       b.put('light', geo, stone, mtx(x, y, z, 1, 1, 1, Math.PI / 2 - a));
+      this.firm.push({ x, z, r: 3 });
       const beam = glowMat(0xffe0a0, 5);
       registerNightGlow(beam);
       b.put('beacon', LAMP, beam, mtx(x, y + 21, z, 4, 4.5, 4));
@@ -783,23 +785,7 @@ export class Landscape {
       w.plain.visible = w.far.visible && !w.near.visible;
       if (w.sails) w.sails.rotation.z = t * 0.55;
       if (d > 260) continue;
-      const { body, head, who } = w.folk;
-      who.forEach((p, i) => {
-        // There and back along their stretch of street, pausing at the ends.
-        p.a = (p.a + p.v * dt * 0.5) % 1;
-        const tri = p.a < 0.5 ? p.a * 2 : 2 - p.a * 2;
-        const k = smooth(0.04, 0.96, tri) * 0.35 + THREE.MathUtils.clamp((tri - 0.04) / 0.92, 0, 1) * 0.65;
-        const a = p.from + p.span * k;
-        const x = w.city.x + Math.cos(a) * p.r;
-        const z = w.city.z + Math.sin(a) * p.r;
-        const walk = tri > 0.05 && tri < 0.95;
-        const y = this.land.height(x, z) + (walk ? Math.abs(Math.sin(t * 6 + i)) * 0.05 : 0);
-        const yaw = -a + (p.a < 0.5 ? 0 : Math.PI);
-        _m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(0, yaw, walk ? Math.sin(t * 6 + i) * 0.04 : 0)), _s.setScalar(p.s));
-        body.setMatrixAt(i, _m);
-        head.setMatrixAt(i, _m);
-      });
-      body.instanceMatrix.needsUpdate = head.instanceMatrix.needsUpdate = true;
+      w.folk?.update(dt, cam);
     }
     for (const q of this.boats) {
       if (Math.abs(q.x - cam.x) + Math.abs(q.z - cam.z) > 900) continue;
@@ -820,5 +806,3 @@ const PLAIN_GABLE = new THREE.CylinderGeometry(0, Math.SQRT1_2, 1, 4, 1).toNonIn
 const PLAIN_PYRAMID = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4).translate(0, 0.5, 0);
 const LAMP = new THREE.SphereGeometry(0.17, 8, 6);
 const FALLBACK_CROWN = new THREE.IcosahedronGeometry(2, 0).translate(0, 4.2, 0);
-const FOLK_BODY = new THREE.CylinderGeometry(0.17, 0.3, 1.25, 8).translate(0, 0.66, 0);
-const FOLK_HEAD = new THREE.SphereGeometry(0.17, 10, 8).translate(0, 1.48, 0);

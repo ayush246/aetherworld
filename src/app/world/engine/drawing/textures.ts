@@ -50,6 +50,44 @@ export function loadTextures(renderer: THREE.WebGLRenderer, needed: string[], ex
   return loading;
 }
 
+/** Several sets in one, a layer each, so that things with different ones can be drawn together. */
+export interface Stack {
+  map: THREE.CompressedArrayTexture;
+  normal: THREE.CompressedArrayTexture;
+  means: THREE.Vector3[];
+}
+
+/** The sets `ids`, stacked. Null if one is missing, or they aren't all of one size and format. */
+export function stack(ids: readonly string[]): Stack | null {
+  const sets = ids.map((id) => layers.get(id));
+  if (!sets.length || sets.some((s) => !s)) return null;
+  const pile = (textures: THREE.CompressedTexture[]): THREE.CompressedArrayTexture | null => {
+    const [first] = textures;
+    const { width, height } = first.image;
+    if (!first.isCompressedTexture || textures.some((t) => t.format !== first.format || t.mipmaps.length !== first.mipmaps.length || t.image.width !== width || t.image.height !== height)) return null;
+    const mipmaps = first.mipmaps.map((m, level) => {
+      const size = m.data.byteLength;
+      const data = new Uint8Array(size * textures.length);
+      textures.forEach((t, i) => {
+        const d = t.mipmaps[level].data;
+        data.set(new Uint8Array(d.buffer, d.byteOffset, d.byteLength), i * size);
+      });
+      return { data, width: m.width, height: m.height };
+    });
+    const all = new THREE.CompressedArrayTexture(mipmaps, width, height, textures.length, first.format, first.type);
+    all.wrapS = all.wrapT = THREE.RepeatWrapping;
+    all.minFilter = first.minFilter;
+    all.magFilter = first.magFilter;
+    all.anisotropy = first.anisotropy;
+    all.colorSpace = first.colorSpace;
+    all.needsUpdate = true;
+    return all;
+  };
+  const map = pile(sets.map((s) => s!.map as THREE.CompressedTexture));
+  const normal = pile(sets.map((s) => s!.normal as THREE.CompressedTexture));
+  return map && normal && { map, normal, means: sets.map((s) => s!.mean) };
+}
+
 /** A loaded texture set. */
 export function textureLayer(id: string): Layer | undefined {
   return layers.get(id);

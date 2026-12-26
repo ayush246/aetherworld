@@ -1,7 +1,8 @@
 /**
  * Finding a way round. Walkers normally just steer round whatever is in front of them
  * (obstacles.ts), which is cheap and looks natural but can trap them in corners and behind walls.
- * When someone stops getting anywhere, this finds a real route: A* over a 1.5 m grid, pulled
+ * When something stands between them and where they are going, or they stop getting anywhere,
+ * this finds a real route: A* over a 1.5 m grid (a finer one where that finds nothing), pulled
  * straight wherever the way is clear.
  */
 import type { Obstacles } from './obstacles';
@@ -21,8 +22,9 @@ export interface Route {
 }
 
 /** True if a walker of radius r can go straight from a to b. */
-function clear(o: Obstacles, a: Waypoint, b: Waypoint, r: number): boolean {
+export function clear(o: Obstacles, a: Waypoint, b: Waypoint, r: number): boolean {
   const d = Math.hypot(b.x - a.x, b.z - a.z);
+  if (!(d < SIDE * STEP)) return false;
   const n = Math.ceil(d / 0.6);
   for (let i = 1; i <= n; i++) if (o.blocked(a.x + ((b.x - a.x) * i) / n, a.z + ((b.z - a.z) * i) / n, r)) return false;
   return true;
@@ -33,7 +35,7 @@ function clear(o: Obstacles, a: Waypoint, b: Waypoint, r: number): boolean {
 const SIDE = 512;
 const HALF = SIDE / 2;
 const START = HALF * SIDE + HALF;
-let search = 0;
+let searches = 0;
 const known = new Uint32Array(SIDE * SIDE);
 const free = new Uint8Array(SIDE * SIDE);
 const reached = new Uint32Array(SIDE * SIDE);
@@ -41,18 +43,30 @@ const cost = new Float64Array(SIDE * SIDE);
 const back = new Int32Array(SIDE * SIDE);
 const done = new Uint32Array(SIDE * SIDE);
 
-export function findRoute(o: Obstacles, from: Waypoint, to: Waypoint, r: number, inside: (x: number, z: number) => boolean): Route | null {
-  const now = ++search;
-  const px = (i: number) => from.x + i * STEP;
-  const pz = (j: number) => from.z + j * STEP;
-  const gi = Math.round((to.x - from.x) / STEP);
-  const gj = Math.round((to.z - from.z) / STEP);
+/** The same, over a finer grid, for gaps the ordinary one steps over. */
+const FINE = 0.7;
+
+/** The way from one place to another for somebody of radius r: over the coarse grid if that will do (or if not looking `closely`). */
+export function findRoute(o: Obstacles, from: Waypoint, to: Waypoint, r: number, inside: (x: number, z: number) => boolean, closely = true): Route | null {
+  const route = search(o, from, to, r, inside, STEP);
+  if (!closely || (route && !route.short)) return route;
+  // (Somewhere solid can only ever be got near to.)
+  if (o.blocked(to.x, to.z, r) || Math.hypot(to.x - from.x, to.z - from.z) > (SIDE * FINE) / 2) return route;
+  return search(o, from, to, r, inside, FINE) ?? route;
+}
+
+function search(o: Obstacles, from: Waypoint, to: Waypoint, r: number, inside: (x: number, z: number) => boolean, step: number): Route | null {
+  const now = ++searches;
+  const px = (i: number) => from.x + i * step;
+  const pz = (j: number) => from.z + j * step;
+  const gi = Math.round((to.x - from.x) / step);
+  const gj = Math.round((to.z - from.z) / step);
   const open = (i: number, j: number): boolean => {
     if (i < -HALF || j < -HALF || i >= HALF || j >= HALF) return false;
     const k = (i + HALF) * SIDE + j + HALF;
     if (known[k] !== now) {
       known[k] = now;
-      free[k] = inside(px(i), pz(j)) && !o.blocked(px(i), pz(j), r + 0.1) ? 1 : 0;
+      free[k] = inside(px(i), pz(j)) && !o.blocked(px(i), pz(j), step === FINE ? r : r + 0.1) ? 1 : 0;
     }
     return free[k] === 1;
   };
@@ -107,7 +121,13 @@ export function findRoute(o: Obstacles, from: Waypoint, to: Waypoint, r: number,
   let best = START;
   let bestH = h(0, 0);
   let visits = 0;
-  while (scores.length && visits++ < MAX_VISITS) {
+  // Somewhere near by that is closed in shouldn't have the whole country searched for a way to it.
+  // Beside a wall the goal's cell may count as blocked though the goal itself is open: a cell next to it will do.
+  const tight = !open(gi, gj) && !o.blocked(to.x, to.z, r);
+  let there = false;
+  const round = Math.hypot(to.x - from.x, to.z - from.z) + (step === FINE ? 14 : 45);
+  const most = Math.min(step === FINE ? MAX_VISITS * 3 : MAX_VISITS, (Math.PI * round * round) / (step * step));
+  while (scores.length && visits++ < most) {
     const k = pop();
     if (done[k] === now) continue;
     done[k] = now;
@@ -119,6 +139,11 @@ export function findRoute(o: Obstacles, from: Waypoint, to: Waypoint, r: number,
       best = k;
     }
     if (i === gi && j === gj) break;
+    if (tight && d < 3 && clear(o, { x: px(i), z: pz(j) }, to, r)) {
+      there = true;
+      best = k;
+      break;
+    }
     const g = cost[k];
     for (let di = -1; di <= 1; di++) {
       for (let dj = -1; dj <= 1; dj++) {
@@ -135,12 +160,13 @@ export function findRoute(o: Obstacles, from: Waypoint, to: Waypoint, r: number,
       }
     }
   }
-  if (best === START) return null;
+  if (best === START) return there ? { points: [{ x: to.x, z: to.z }], short: false } : null;
   const path: Waypoint[] = [];
   for (let k = best; k !== START; k = back[k]) path.push({ x: px(Math.floor(k / SIDE) - HALF), z: pz((k % SIDE) - HALF) });
   path.reverse();
-  const short = bestH > 0 || o.blocked(to.x, to.z, r);
-  if (!short) path[path.length - 1] = { x: to.x, z: to.z };
+  const short = !there && (bestH > 0 || o.blocked(to.x, to.z, r));
+  if (there) path.push({ x: to.x, z: to.z });
+  else if (!short) path[path.length - 1] = { x: to.x, z: to.z };
   // Pull the string tight.
   const points: Waypoint[] = [];
   let a: Waypoint = from;
@@ -153,6 +179,8 @@ export function findRoute(o: Obstacles, from: Waypoint, to: Waypoint, r: number,
   }
   return { points, short };
 }
+
+const BESIDE = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;
 
 /**
  * Where in a realm people can walk to at all. Buildings, walls and rocks here and there close off
@@ -193,8 +221,12 @@ export class Reach {
         patch[c] = patches;
         size++;
         // The outermost cells are beyond the radius, so there is always a neighbour to look at.
-        for (const n of [c - side, c + side, c - 1, c + 1]) {
-          if (seen[n]) continue;
+        const cx = x + (Math.floor(c / side) - half) * STEP;
+        const cz = z + ((c % side) - half) * STEP;
+        for (const [di, dj] of BESIDE) {
+          const n = c + di * side + dj;
+          // Two posts can stand too close together to pass, and yet leave the cells on either side open.
+          if (seen[n] || o.blocked(cx + (di * STEP) / 2, cz + (dj * STEP) / 2, r)) continue;
           seen[n] = 1;
           todo.push(n);
         }

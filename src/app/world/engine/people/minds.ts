@@ -137,6 +137,7 @@ export class Minds {
   onLesson: ((disc: string) => void) | null = null;
   private readonly schools: School[] = [];
   private readonly byId = new Map<string, School>();
+  private readonly guests: { school: School; p: Pupil }[] = [];
   private readonly seats = new Map<Pupil, { school: School; member: number }>();
 
   /**
@@ -156,6 +157,14 @@ export class Minds {
       this.byId.set(info.id, school);
     });
     this.apply();
+  }
+
+  /** Somebody new fights with a discipline's shared habits, without being one of those it learns from. */
+  enrol(id: string, p: Pupil): void {
+    const s = this.byId.get(id);
+    if (!s) return;
+    this.guests.push({ school: s, p });
+    p.habits = Float32Array.from(s.habits);
   }
 
   /** How hard a discipline hits in spars. */
@@ -207,6 +216,7 @@ export class Minds {
         s.pupils[i].habits = s.habits.map((h, q) => h + SIGMA * v[q]);
       });
     }
+    for (const { school, p } of this.guests) p.habits = Float32Array.from(school.habits);
   }
 
   save(): SavedMinds {

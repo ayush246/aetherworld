@@ -15,6 +15,11 @@ export function mapMarks(ctx: Ctx): MapMarks {
   return {
     camera: { x: camera.position.x, z: camera.position.z, heading: Math.atan2(dir.x, -dir.z) },
     ships: (ctx.pirates?.ships ?? []).flatMap((s, i) => (s.afloat ? [{ key: `sea:${i}`, name: s.name, x: s.x, z: s.z, css: s.navy?.css ?? '#ff8a5a' }] : [])),
+    lairs: [
+      ...sim.lairs.list.map((l) => ({ key: `lair:${l.id}`, name: l.name, x: l.pos.x, z: l.pos.z, held: !l.back })),
+      ...sim.lairs.sights.map((s) => ({ key: `sight:${s.id}`, name: s.name, x: s.pos.x, z: s.pos.z, held: false })),
+    ],
+    parties: sim.ventures.list.filter((v) => v.leader.realm.isWilds).map((v) => ({ key: `venture:${v.id}`, name: sim.ventures.purpose(v.leader), x: v.leader.pos.x, z: v.leader.pos.z, css: v.leader.css })),
     trouble: sim.rifts.list.map((r) => ({ x: r.realm.def.center.x, z: r.realm.def.center.z })),
   };
 }

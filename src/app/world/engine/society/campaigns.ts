@@ -33,7 +33,7 @@ export class Campaigns {
   private purge(t: Tribe): boolean {
     const sim = this.sim;
     for (const h of sim.hollow) {
-      if (!h.alive || h.kind !== 'nest') continue;
+      if (!h.alive || h.kind !== 'nest' || h.realm.isWilds) continue;
       const owner = this.society.tribeOf(h.realm);
       if (owner !== t && t.relation(owner) < 0.4) continue;
       const b = this.formBand(t, 'purge', h.realm, null, h, null, owner === t ? 4 : 2);
@@ -111,7 +111,7 @@ export class Campaigns {
 
   private formBand(t: Tribe, goal: BandGoal, realm: Realm, victim: Tribe | null, nest: Hollow | null, want: Res | null, size: number): Band | null {
     const pool = this.sim.people
-      .filter((p) => p.kind === 'wielder' && p.home === t.realm && p.alive && !p.band && !p.duelWith && !p.inTransit && p.state !== 'fight' && !p.benched && p.hunger < 0.6)
+      .filter((p) => p.kind === 'wielder' && p.home === t.realm && p.alive && !p.band && !p.venture && !p.duelWith && !p.inTransit && p.state !== 'fight' && !p.benched && p.hunger < 0.6)
       .sort((a, b) => b.hp / b.maxHp + (b.wins + b.kills * 0.2) * 0.02 - (a.hp / a.maxHp + (a.wins + a.kills * 0.2) * 0.02));
     if (pool.length < Math.min(size, goal === 'raid' || goal === 'conquer' ? 3 : 2)) return null;
     const band = new Band(t, goal, realm, victim, nest, want);

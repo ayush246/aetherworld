@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import type { Rig } from './character';
 import { nativeFaction } from '../society/factions';
+import { fitTo } from './proportions';
 import { painted, shape, shining, type Sculpt, type V3 } from '../drawing/shape';
 
 /** The Nexus dresses in its own neutral colours. */
@@ -201,7 +202,7 @@ export function dressFighter(r: Rig, discipline: string, realm: string, master: 
 const BARE = new Set(['elf_mage', 'elf_rogue', 'halfelf_knight', 'halfelf_rogue', 'dwarf_knight', 'orc_barbarian', 'orc_knight', 'troll_barbarian']);
 
 type Wear = (s: Sculpt, l: Livery) => void;
-const CAPS: Record<string, Wear> = {
+export const CAPS: Record<string, Wear> = {
   circlet: (s, l) => {
     s.ring(0.475, 0.028, GOLD, [0, 0.62, 0], [Math.PI / 2 - 0.12, 0, 0], 1, 26).gem(0.075, l.color, [0, 0.66, 0.48], [0.8, 1.3, 0.5]);
     for (const x of [-1, 1]) s.ball(0.07, 0x6ab05a, [x * 0.4, 0.68, 0.24], [1.6, 0.5, 0.8], 1, 6).ball(0.06, 0xf0ece0, [x * 0.44, 0.72, 0.1], 1, 1, 6);
@@ -226,7 +227,7 @@ const CAPS: Record<string, Wear> = {
 const CAP_FOR: Record<string, string[]> = { elf: ['circlet', 'flowers', 'feather'], halfelf: ['feather', 'circlet', 'bandana'], dwarf: ['miner', 'horned'], orc: ['horned', 'bandana'], troll: ['bandana', 'flowers'] };
 
 /** Worn on the chest joint: shoulders are near y 0.18, about 0.36 out; the back is at z -0.3. */
-const COATS: Record<string, Wear> = {
+export const COATS: Record<string, Wear> = {
   cloak: (s, l) => {
     s.add(new THREE.CylinderGeometry(0.22, 0.52, 0.3, 18, 2, true), l.color, [0, 0.13, 0], [0, 0, 0], [1, 1, 0.85]).add(new THREE.TorusGeometry(0.515, 0.026, 6, 28), l.trim, [0, -0.01, 0], [Math.PI / 2, 0, 0], [1, 0.85, 1]);
     s.ball(0.055, GOLD, [0, 0.2, 0.32], [1, 1, 0.6], 1, 8).cloth(0.78, 0.95, -0.14, shade(l.color, 0.75), [0, 0.02, -0.4], [0.12, 0, 0], 0.72);
@@ -262,20 +263,24 @@ const COAT_FOR: Record<string, string> = {
 export function dressCitizen(root: THREE.Object3D, body: string, race: string, trade: string, realm: string, id: number): Garb {
   const l = liveryOf(realm);
   const g = new Garb();
+  const wear = (bone: THREE.Object3D, o: THREE.Object3D) => {
+    fitTo(o, bone.name);
+    g.hang(bone, o);
+  };
   const head = root.getObjectByName('head');
   const chest = root.getObjectByName('chest');
   const caps = CAP_FOR[race];
   if (head && caps && BARE.has(body)) {
     const cap = trade === 'Gardener' && caps.includes('flowers') ? 'flowers' : caps[id % caps.length];
-    g.hang(head, painted(shape(`cap-${cap}-${l.id}`, (s) => CAPS[cap](s, l))));
+    wear(head, painted(shape(`cap-${cap}-${l.id}`, (s) => CAPS[cap](s, l))));
   }
   if (chest) {
     const wild = (race === 'orc' || race === 'troll') && id % 2 === 0;
     const coat = wild ? 'pelt' : COAT_FOR[trade] ?? (id % 2 ? 'cloak' : 'scarf');
-    g.hang(chest, painted(shape(`coat-${coat}-${l.id}`, (s) => COATS[coat](s, l))));
+    wear(chest, painted(shape(`coat-${coat}-${l.id}`, (s) => COATS[coat](s, l))));
     if (trade === 'Pilgrim' || trade === 'Glitch Hunter' || trade === 'Signal Monk') {
       const at: V3 = [0.46, -0.42, 0.12];
-      g.hang(chest, shining(shape('hip-lantern', (s) => s.ball(0.085, 0xffd080, at, [1, 1.2, 1], 2.6, 8).ring(0.1, 0.014, GOLD, [at[0], at[1] + 0.1, at[2]], [Math.PI / 2, 0, 0]))));
+      wear(chest, shining(shape('hip-lantern', (s) => s.ball(0.085, 0xffd080, at, [1, 1.2, 1], 2.6, 8).ring(0.1, 0.014, GOLD, [at[0], at[1] + 0.1, at[2]], [Math.PI / 2, 0, 0]))));
     }
   }
   return g;

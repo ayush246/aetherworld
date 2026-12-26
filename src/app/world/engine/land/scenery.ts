@@ -4,8 +4,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { registerNightGlow } from '../nature/daynight';
 import { glowMat } from '../drawing/effects';
 import { crown, leafMaterial } from './foliage';
+import { ownLook } from '../drawing/look';
+import { smooth } from '../maths';
 import { model } from '../drawing/models';
 import { runeTexture, windowTexture } from '../drawing/painted';
+import { drape } from './ground';
 import type { Realm, Theme } from './realm';
 import { surfaced } from '../drawing/surfaces';
 import { swayMaterial } from '../nature/wind';
@@ -29,7 +32,9 @@ export function scatter(me: Realm, n: number, minR: number, maxR: number, avoid 
   return out;
 }
 
-export function instanced(me: Realm, geo: THREE.BufferGeometry, mat: THREE.Material, mats: THREE.Matrix4[], shadow = true): THREE.InstancedMesh {
+export function instanced(me: Realm, geo: THREE.BufferGeometry, mat: THREE.Material, all: THREE.Matrix4[], shadow = true): THREE.InstancedMesh {
+  // Where a venue is to stand there is nothing else. (Gone, but still counted: houses know their parts by number.)
+  const mats = me.opened ? all : all.map((m) => (me.gives(m.elements[12], m.elements[14], girth(geo, m)) ? m.clone().scale(NOTHING) : m));
   const im = new THREE.InstancedMesh(geo, mat, Math.max(1, mats.length));
   im.count = mats.length;
   mats.forEach((m, i) => im.setMatrixAt(i, m));
@@ -38,6 +43,16 @@ export function instanced(me: Realm, geo: THREE.BufferGeometry, mat: THREE.Mater
   im.computeBoundingSphere();
   me.group.add(im);
   return im;
+}
+
+const NOTHING = new THREE.Vector3(0, 0, 0);
+
+/** How far a shape reaches from its middle over the ground, once put in place. */
+function girth(geo: THREE.BufferGeometry, m: THREE.Matrix4): number {
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const { min, max } = geo.boundingBox!;
+  const e = m.elements;
+  return Math.max(Math.max(-min.x, max.x) * Math.hypot(e[0], e[1], e[2]), Math.max(-min.z, max.z) * Math.hypot(e[8], e[9], e[10]));
 }
 
 function mtx(me: Realm, p: THREE.Vector3, s: THREE.Vector3 | number, ry = me.rand() * Math.PI * 2, tilt = 0): THREE.Matrix4 {
@@ -55,12 +70,21 @@ function trees(me: Realm, n: number, leaf: THREE.MeshStandardMaterial, bark: THR
   ]);
   const ms = scatter(me, n, minR, me.walkRadius - 4).map((p) => {
     const s = 0.7 + me.rand() * 0.7;
+    // Its branches stop short of whatever stands beside it.
+    const room = Math.max(0.45, Math.min(s, me.room(p.x, p.z, 4) / 2.3));
     me.obstacles.add(p.x, p.z, 0.45 * s);
-    return mtx(me, p.setY(p.y - 0.2), s);
+    return mtx(me, p.setY(p.y - 0.2), room);
   });
   instanced(me, trunk, bark, ms);
   // Crowns sway in the wind (the trunks stay put).
   instanced(me, plain, leaves ? leafMaterial({ color: leaf.color, emissive: leaf.emissive, emissiveIntensity: leaf.emissiveIntensity }, 2.6, 4, 0.32) : swayMaterial(leaf, 2.6, 4, 0.32), ms);
+}
+
+/** A pool that lies as the land does, with a glowing edge. It keeps clear of what stands near it. */
+function pool(me: Realm, p: THREE.Vector3, size: number, edge: number, mat: THREE.Material): void {
+  const r = Math.max(1.2, Math.min(size, me.room(p.x, p.z, size + 1) - 0.4));
+  me.lay(p, 0, r, mat, 0.05);
+  me.lay(p, r, r + 0.25, glowMat(edge, 3), 0.06);
 }
 
 function crystals(me: Realm, n: number, color: number, minR: number, scale = 1): void {
@@ -77,6 +101,29 @@ function crystals(me: Realm, n: number, color: number, minR: number, scale = 1):
     }
   }
   instanced(me, geo, mat, ms);
+}
+
+/**
+ * How low something `size` across may drift on its way round the realm at distance `r`: over the
+ * hills, over the rooftops, and rising and sinking gently between them. By its angle.
+ */
+function aloft(me: Realm, r: number, size: number): (a: number) => number {
+  const N = 72;
+  const need = Array.from({ length: N }, (_, i) => {
+    const a = (i / N) * Math.PI * 2;
+    const x = me.center.x + Math.cos(a) * r;
+    const z = me.center.z + Math.sin(a) * r;
+    const town = me.sites.find((s) => Math.hypot(s.x - x, s.z - z) < s.r + size + 3);
+    return me.height(x, z) + size + (town ? (town.kind === 'castle' ? 20 : 9) : me.venueAt(x, z, size + 2) ? 15 : 2.4);
+  });
+  // Climb before the hill, not at it.
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < N * 2; i++) need[(i + 1) % N] = Math.max(need[(i + 1) % N], need[i % N] - 2.2);
+  for (let pass = 0; pass < 2; pass++) for (let i = N * 2; i > 0; i--) need[(i - 1) % N] = Math.max(need[(i - 1) % N], need[i % N] - 2.2);
+  return (a) => {
+    const t = ((((a / (Math.PI * 2)) % 1) + 1) % 1) * N;
+    const i = Math.floor(t);
+    return need[i % N] + (need[(i + 1) % N] - need[i % N]) * (t - i);
+  };
 }
 
 function nexus(me: Realm): void {
@@ -128,11 +175,7 @@ function nexus(me: Realm): void {
     });
   });
   // Plaza rings.
-  for (const r of [12, 20, 32]) {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(r, r + 0.35, 96).rotateX(-Math.PI / 2), glowMat(0x4fd8ff, 1.6));
-    ring.position.copy(me.plaza).setY(me.plaza.y + 0.06);
-    me.group.add(ring);
-  }
+  for (const r of [12, 20, 32]) me.lay(me.plaza, r, r + 0.35, glowMat(0x4fd8ff, 1.6), 0.06);
   // City blocks with lit windows.
   const winTex = windowTexture();
   const bmat = new THREE.MeshStandardMaterial({ color: 0x252a36, metalness: 0.6, roughness: 0.5, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 1.6 });
@@ -141,10 +184,15 @@ function nexus(me: Realm): void {
   const ms: THREE.Matrix4[] = [];
   for (const p of scatter(me, 34, 48, me.walkRadius - 8, 10)) {
     const h = 6 + me.rand() * 18;
-    const w = 5 + me.rand() * 6;
-    const depth = w * (0.7 + me.rand() * 0.6);
+    let w = 5 + me.rand() * 6;
+    let depth = w * (0.7 + me.rand() * 0.6);
+    // Neighbours stand apart.
+    const fit = Math.min(1, Math.max(0.5, (me.room(p.x, p.z, 9) - 0.6) / (Math.hypot(w, depth) * 0.5)));
+    w *= fit;
+    depth *= fit;
     const yaw = Math.atan2(p.x - c.x, p.z - c.z);
-    ms.push(new THREE.Matrix4().compose(p.clone().setY(p.y - 0.5), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), new THREE.Vector3(w, h, depth)));
+    const foot = me.low(p.x, p.z, w, depth, yaw) - 0.4;
+    ms.push(new THREE.Matrix4().compose(p.clone().setY(foot), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), new THREE.Vector3(w, h + p.y - foot, depth)));
     const r = Math.max(w, depth) * 0.5;
     me.obstacles.add(p.x, p.z, r);
     // The door faces the plaza: residents live in these towers.
@@ -222,9 +270,7 @@ function ember(me: Realm): void {
   instanced(me, col, glowMat(0xff6a1a, 2.5), tips, false);
   // Lava pools.
   for (const p of scatter(me, 7, 25, me.walkRadius - 10, 12)) {
-    const pool = new THREE.Mesh(new THREE.CircleGeometry(2 + me.rand() * 3, 20).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x220800, emissive: 0xff4a08, emissiveIntensity: 2.5 }));
-    pool.position.copy(p).setY(p.y + 0.12);
-    me.group.add(pool);
+    pool(me, p, 2 + me.rand() * 3, 0xff4a08, new THREE.MeshStandardMaterial({ color: 0x220800, emissive: 0xff4a08, emissiveIntensity: 2.5 }));
     me.emitters.push({ pos: p.clone(), kind: 'ember', rate: 3 });
   }
   // Charred trees.
@@ -246,13 +292,14 @@ function mind(me: Realm): void {
     const a0 = me.rand() * Math.PI * 2;
     const h = 6 + me.rand() * 16;
     const sp = (0.03 + me.rand() * 0.05) * (me.rand() > 0.5 ? 1 : -1);
+    const over = aloft(me, r, s * 1.6);
     const tipGlow = new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 0), glowMat(0xff4fd8, 3));
     tipGlow.position.y = -1.4;
     m.add(tipGlow);
     me.group.add(m);
     me.animated.push((t) => {
       const a = a0 + t * sp;
-      m.position.set(me.center.x + Math.cos(a) * r, me.center.y + h + Math.sin(t * 0.7 + i) * 1.2, me.center.z + Math.sin(a) * r);
+      m.position.set(me.center.x + Math.cos(a) * r, Math.max(me.center.y + h, over(a)) + Math.sin(t * 0.7 + i) * 1.2, me.center.z + Math.sin(a) * r);
       m.rotation.y = t * 0.2 + i;
     });
   }
@@ -263,11 +310,12 @@ function arcane(me: Realm): void {
   trees(me, 70, new THREE.MeshStandardMaterial({ color: 0x5fb8d6, emissive: 0x2a7acf, emissiveIntensity: 0.6, roughness: 0.6, flatShading: true }), surfaced(new THREE.MeshStandardMaterial({ color: 0xd8d4e6, roughness: 0.7 }), 'bark'), 16);
   const tex = runeTexture();
   for (const p of [me.training, ...scatter(me, 4, 25, me.walkRadius - 12, 14)]) {
-    const d = new THREE.Mesh(new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(0x6aa8ff).multiplyScalar(2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    d.position.copy(p).setY(p.y + 0.15);
-    me.group.add(d);
+    // The circle lies on the ground; it is its picture that turns.
+    const map = tex.clone();
+    map.center.set(0.5, 0.5);
+    me.lay(p, 0, 7, new THREE.MeshBasicMaterial({ map, color: new THREE.Color(0x6aa8ff).multiplyScalar(2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), 0.06);
     const sp = me.rand() > 0.5 ? 0.15 : -0.15;
-    me.animated.push((t) => (d.rotation.y = t * sp));
+    me.animated.push((t) => (map.rotation = t * sp));
   }
   // Orbiting rune monoliths.
   const stone = surfaced(new THREE.MeshStandardMaterial({ color: 0x3a4a6a, roughness: 0.6, metalness: 0.2 }), 'blocks');
@@ -292,10 +340,10 @@ function forge(me: Realm): void {
   const dark = new THREE.MeshStandardMaterial({ color: 0x2a2c30, metalness: 0.7, roughness: 0.5 });
   for (const p of scatter(me, 10, 28, me.walkRadius - 10, 14)) {
     const g = new THREE.Group();
-    g.position.copy(p).setY(p.y - 0.3);
     g.rotation.y = me.rand() * Math.PI;
     const w = 7 + me.rand() * 6;
     const h = 5 + me.rand() * 6;
+    g.position.copy(p).setY(me.low(p.x, p.z, w, w * 0.7, g.rotation.y) - 0.3);
     // Two overlapping circles along the long side.
     for (const s of [-1, 1]) {
       const lx = s * w * 0.18;
@@ -362,6 +410,12 @@ function forge(me: Realm): void {
   }
 }
 
+/** Outlines stand a hair off the faces they run along, or the two would flicker through each other. */
+function proud(o: THREE.LineSegments): THREE.LineSegments {
+  o.scale.setScalar(1.004);
+  return o;
+}
+
 function umbra(me: Realm): void {
   const obsidian = new THREE.MeshStandardMaterial({ color: 0x0c0a10, roughness: 0.15, metalness: 0.6 });
   const seam = new THREE.LineBasicMaterial({ color: new THREE.Color(0xa64dff).multiplyScalar(2.5) });
@@ -374,20 +428,15 @@ function umbra(me: Realm): void {
     me.obstacles.add(p.x, p.z, 1.3);
     const m = new THREE.Mesh(blade, obsidian);
     m.scale.set(w, h, deep);
-    m.position.copy(p).setY(p.y + h / 2 - 0.5);
+    m.position.copy(p).setY(me.low(p.x, p.z, w, w) + h / 2 - 0.5);
     m.rotation.set((me.rand() - 0.5) * 0.25, me.rand() * Math.PI, (me.rand() - 0.5) * 0.25);
     m.castShadow = true;
-    m.add(new THREE.LineSegments(bladeEdges, seam));
+    m.add(proud(new THREE.LineSegments(bladeEdges, seam)));
     me.group.add(m);
   }
   for (const p of scatter(me, 6, 22, me.walkRadius - 10, 12)) {
     const r = 2.5 + me.rand() * 3;
-    const pool = new THREE.Mesh(new THREE.CircleGeometry(r, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000 }));
-    pool.position.copy(p).setY(p.y + 0.1);
-    me.group.add(pool);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(r, r + 0.25, 40).rotateX(-Math.PI / 2), glowMat(0xa64dff, 3));
-    ring.position.copy(pool.position).setY(pool.position.y + 0.02);
-    me.group.add(ring);
+    pool(me, p, r, 0xa64dff, new THREE.MeshBasicMaterial({ color: 0x000000 }));
     me.emitters.push({ pos: p.clone(), kind: 'mote', rate: 3 });
   }
   trees(me, 18, new THREE.MeshStandardMaterial({ color: 0x1a1022, roughness: 1, flatShading: true }), obsidian, 18);
@@ -398,9 +447,10 @@ function umbra(me: Realm): void {
     me.group.add(o);
     const a0 = me.rand() * Math.PI * 2;
     const r = 20 + me.rand() * 50;
+    const over = aloft(me, r, 1.5);
     me.animated.push((t) => {
       const a = a0 + t * 0.05;
-      o.position.set(me.center.x + Math.cos(a) * r, me.center.y + 14 + Math.sin(t * 0.5 + i) * 3, me.center.z + Math.sin(a) * r);
+      o.position.set(me.center.x + Math.cos(a) * r, Math.max(me.center.y + 14, over(a) + 2) + Math.sin(t * 0.5 + i) * 3, me.center.z + Math.sin(a) * r);
     });
   }
 }
@@ -493,7 +543,7 @@ function citadel(me: Realm): void {
 }
 
 function mirage(me: Realm): void {
-  const mirror = new THREE.MeshStandardMaterial({ color: 0xe8fffa, metalness: 1, roughness: 0.04, envMapIntensity: 3 });
+  const mirror = ownLook(new THREE.MeshStandardMaterial({ color: 0xe8fffa, metalness: 1, roughness: 0.04, envMapIntensity: 3 }));
   const frame = new THREE.LineBasicMaterial({ color: new THREE.Color(0x33ffd1).multiplyScalar(2.5) });
   // Mirror monoliths that catch the sky.
   const slab = model('mirror') ?? new THREE.BoxGeometry(1, 1, 1);
@@ -504,10 +554,10 @@ function mirage(me: Realm): void {
     me.obstacles.add(p.x, p.z, 1.3);
     const m = new THREE.Mesh(slab, mirror);
     m.scale.set(0.4, h, wide);
-    m.position.copy(p).setY(p.y + h / 2 - 0.4);
+    m.position.copy(p).setY(me.low(p.x, p.z, wide, wide) + h / 2 - 0.4);
     m.rotation.set((me.rand() - 0.5) * 0.15, me.rand() * Math.PI, (me.rand() - 0.5) * 0.15);
     m.castShadow = true;
-    m.add(new THREE.LineSegments(slabEdges, frame));
+    m.add(proud(new THREE.LineSegments(slabEdges, frame)));
     me.group.add(m);
   }
   // Phantom arches that shimmer in and out of existence.
@@ -539,10 +589,11 @@ function mirage(me: Realm): void {
     const a0 = me.rand() * Math.PI * 2;
     const h = 8 + me.rand() * 14;
     s.scale.setScalar(0.8 + me.rand() * 1.6);
+    const over = aloft(me, r, s.scale.x * 1.6);
     me.group.add(s);
     me.animated.push((t) => {
       const a = a0 + t * 0.04;
-      s.position.set(me.center.x + Math.cos(a) * r, me.center.y + h + Math.sin(t + i) * 1.5, me.center.z + Math.sin(a) * r);
+      s.position.set(me.center.x + Math.cos(a) * r, Math.max(me.center.y + h, over(a)) + Math.sin(t + i) * 1.5, me.center.z + Math.sin(a) * r);
       s.rotation.set(t * 0.3 + i, t * 0.5, 0);
     });
   }
@@ -563,7 +614,10 @@ function circuit(me: Realm): void {
       const wob = 1 + Math.sin(a * (3 + ti)) * 0.08;
       const x = me.center.x + Math.cos(a) * R * k * wob;
       const z = me.center.z + Math.sin(a) * R * k * wob;
-      pts.push(new THREE.Vector3(x, me.height(x, z) + 4 + ti * 2.5 + Math.sin(a * 2 + ti) * 2, z));
+      // Over the rooftops where it crosses a town.
+      const town = Math.max(0, ...[...me.sites, ...me.venues].map((s) => 1 - smooth(s.r + 2, s.r + 22, Math.hypot(s.x - x, s.z - z))));
+      const y = me.height(x, z) + 4 + ti * 2.5 + Math.sin(a * 2 + ti) * 2;
+      pts.push(new THREE.Vector3(x, y + Math.max(0, me.height(x, z) + 13.5 + ti * 1.5 - y) * town, z));
     }
     const curve = new THREE.CatmullRomCurve3(pts, true);
     me.group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 240, 0.22, 6, true), glowMat(ti === 1 ? 0x39d0ff : 0xd4ff3a, 3)));
@@ -572,6 +626,8 @@ function circuit(me: Realm): void {
     // Support struts.
     for (let j = 0; j < 16; j++) {
       const p = curve.getPointAt(j / 16);
+      if ([...me.sites, ...me.venues].some((s) => Math.hypot(s.x - p.x, s.z - p.z) < s.r + 4)) continue;
+      me.props.push({ x: p.x, z: p.z, r: 0.3 });
       const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.25, p.y - me.height(p.x, p.z), 6), dark);
       strut.position.set(p.x, (p.y + me.height(p.x, p.z)) / 2, p.z);
       strut.castShadow = true;
@@ -615,17 +671,50 @@ function circuit(me: Realm): void {
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2;
     const p = me.local(Math.cos(a) * R * 0.43, Math.sin(a) * R * 0.43);
-    p.y = me.height(p.x, p.z) + 0.1;
+    p.y = me.height(p.x, p.z);
     const m = glowMat(0xd4ff3a, 2, 0.8);
     chevMats.push(m);
-    const c = new THREE.Mesh(chevGeo, m);
+    m.polygonOffset = true;
+    m.polygonOffsetFactor = -2;
+    m.polygonOffsetUnits = -4;
+    const c = new THREE.Mesh(drape(chevGeo.clone().scale(1.4, 1, 1.4).rotateY(-a), p.x, p.z, (x, z) => me.height(x, z), 0.06), m);
+    c.userData['drape'] = true;
     c.position.copy(p);
-    c.rotation.y = -a;
-    c.scale.setScalar(1.4);
     me.group.add(c);
   }
   me.animated.push((t) => chevMats.forEach((m, i) => (m.opacity = 0.2 + 0.8 * Math.pow(Math.max(0, Math.sin(t * 4 - i * 0.5)), 4))));
   for (const p of scatter(me, 8, 15, me.walkRadius - 4)) me.emitters.push({ pos: p.setY(p.y + 1), kind: 'spark', rate: 1.5 });
+}
+
+/** Rings that run out over the land from a point, up hill and down. */
+function ripple(me: Realm, c: THREE.Vector3, reach: number): { shape(): THREE.BufferGeometry; spread(g: THREE.BufferGeometry, r: number): void } {
+  const [round, out] = [56, 34];
+  const cos = Array.from({ length: round + 1 }, (_, j) => Math.cos((j / round) * Math.PI * 2));
+  const sin = Array.from({ length: round + 1 }, (_, j) => Math.sin((j / round) * Math.PI * 2));
+  // The height of the land by distance and direction.
+  const land = new Float32Array((out + 1) * (round + 1));
+  for (let i = 0; i <= out; i++) for (let j = 0; j <= round; j++) land[i * (round + 1) + j] = me.height(c.x + (cos[j] * i * reach) / out, c.z - (sin[j] * i * reach) / out) - c.y;
+  return {
+    shape: () => {
+      const g = new THREE.RingGeometry(0.9, 1, round, 1);
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), reach * 1.3);
+      return g;
+    },
+    spread: (g, r) => {
+      const p = g.attributes['position'] as THREE.BufferAttribute;
+      for (let e = 0; e < 2; e++) {
+        const d = Math.min(reach, Math.max(0.1, r - 0.16 + e * 0.32));
+        const u = (d / reach) * out;
+        const i = Math.min(out - 1, Math.floor(u));
+        for (let j = 0; j <= round; j++) {
+          const a = land[i * (round + 1) + j];
+          const b = land[(i + 1) * (round + 1) + j];
+          p.setXYZ(e * (round + 1) + j, cos[j] * d, a + (b - a) * (u - i) + 0.07, -sin[j] * d);
+        }
+      }
+      p.needsUpdate = true;
+    },
+  };
 }
 
 function shatter(me: Realm): void {
@@ -639,7 +728,8 @@ function shatter(me: Realm): void {
     m.scale.set(s, s * 0.8, s * 1.1);
     m.castShadow = true;
     const p = me.randomPoint(10, me.rand);
-    const h = 4 + me.rand() * 14;
+    const towers = me.sites.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < q.r + 6) ? 20 : me.venueAt(p.x, p.z, 4) ? 16 : 0;
+    const h = Math.max(4 + me.rand() * 14, s + 2.2, towers);
     me.group.add(m);
     const ph = me.rand() * 10;
     me.animated.push((t) => {
@@ -674,9 +764,14 @@ function shatter(me: Realm): void {
     g.add(core);
     g.traverse((o) => (o.castShadow = true));
     me.group.add(g);
+    const wave = ripple(me, p, 17);
     const rings = [0, 1, 2].map(() => {
-      const r = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2), glowMat(0xdfe8ff, 2.5, 0.8));
-      r.position.copy(p).setY(p.y + 0.3);
+      const mat = glowMat(0xdfe8ff, 2.5, 0.8);
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -2;
+      const r = new THREE.Mesh(wave.shape(), mat);
+      r.position.copy(p);
+      r.userData['drape'] = true;
       me.group.add(r);
       return r;
     });
@@ -684,7 +779,7 @@ function shatter(me: Realm): void {
     me.animated.push((t) => {
       rings.forEach((r, i) => {
         const k = (t * 0.35 + ph + i / 3) % 1;
-        r.scale.setScalar(1 + k * 22);
+        wave.spread(r.geometry, 1 + k * 16);
         (r.material).opacity = (1 - k) * 0.7;
       });
       core.scale.setScalar(1 + Math.sin(t * 30) * 0.1);
@@ -702,7 +797,17 @@ function shatter(me: Realm): void {
       if (!me.contains(q.x, q.z, 4)) break;
       q.y = me.height(q.x, q.z);
       const mid = p.clone().lerp(q, 0.5);
-      crackMs.push(new THREE.Matrix4().compose(mid.setY(mid.y + 0.06), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a), new THREE.Vector3(len, 0.08, 0.25)));
+      // Along the slope, and in pieces short enough to follow it.
+      const bits = Math.ceil(len / 0.7);
+      for (let b = 0; b < bits; b++) {
+        const at = (f: number) => {
+          const v = p.clone().lerp(q, f);
+          return v.setY(me.height(v.x, v.z));
+        };
+        const [from, to] = [at(b / bits), at((b + 1) / bits)];
+        mid.copy(from).lerp(to, 0.5);
+        crackMs.push(new THREE.Matrix4().compose(mid.setY(mid.y + 0.02), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -a, Math.atan2(to.y - from.y, len / bits), 'YXZ')), new THREE.Vector3((len / bits) * 1.12, 0.08, 0.25)));
+      }
       p = q;
     }
   }

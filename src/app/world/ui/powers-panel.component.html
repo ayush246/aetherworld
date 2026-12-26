@@ -41,6 +41,34 @@
             </section>
           }
         }
+        @case ('ventures') {
+          <h3>Out and about</h3>
+          <ol class="aw-people-list aw-works-list aw-places">
+            @for (e of v.ventures; track e.key) {
+              <li>
+                <button type="button" [style.--c]="e.css" (click)="visit.emit(e.key)" title="Go with them">
+                  <span class="material-symbols-outlined">{{ errand[e.kind] }}</span>
+                  <span class="aw-pname"><b>{{ e.who }}</b><small>{{ e.why }} · {{ e.where }}</small></span>
+                  <span class="aw-pact">{{ e.text }}</span>
+                </button>
+              </li>
+            } @empty {
+              <li class="aw-none">Everybody is at home</li>
+            }
+          </ol>
+          <h3>In the open country</h3>
+          <ol class="aw-people-list aw-works-list aw-places">
+            @for (l of v.lairs; track l.key) {
+              <li>
+                <button type="button" [style.--c]="l.css" (click)="visit.emit(l.key)" title="Go and see it">
+                  <span class="material-symbols-outlined">{{ lair[l.what] }}</span>
+                  <span class="aw-pname"><b>{{ l.name }}</b><small>{{ l.realm }}</small></span>
+                  <span class="aw-pact" [class.aw-live]="l.held">{{ l.text }}@if (l.held && l.hoard) { · {{ l.hoard }} coins }</span>
+                </button>
+              </li>
+            }
+          </ol>
+        }
         @case ('ships') {
           <button type="button" class="aw-hoard" (click)="visit.emit('cove')" title="Go and see Skull Cove">
             <span class="material-symbols-outlined">skull</span>
@@ -60,6 +88,19 @@
               }
             </ol>
           }
+        }
+        @case ('places') {
+          <ol class="aw-people-list aw-works-list aw-places">
+            @for (p of v.places; track p.key) {
+              <li>
+                <button type="button" [style.--c]="p.css" (click)="visit.emit(p.key)" title="Go and see it">
+                  <span class="material-symbols-outlined">{{ p.icon }}</span>
+                  <span class="aw-pname"><b>{{ p.name }}</b><small>{{ p.label }} · {{ p.realm }}</small></span>
+                  <span class="aw-pact" [class.aw-live]="p.on">{{ p.on ?? (p.people ? '' : 'Quiet') }}@if (p.people) { {{ p.on ? '· ' : '' }}{{ p.people }} there }</span>
+                </button>
+              </li>
+            }
+          </ol>
         }
         @case ('wildlife') {
           @for (r of v.wild; track r.realmId) {

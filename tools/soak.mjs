@@ -15,6 +15,8 @@
  * --unseen     draws nothing: only the simulation runs, which is quick and easy on the machine
  * --sim-hours  stop after this much universe time instead of --hours of real time
  *
+ * --dumps DIR  keeps the browser's crash dumps, in DIR/Crashpad/reports
+ *
  * Output (tools/reports/soak/):
  *   samples.jsonl   one health sample a minute
  *   errors.jsonl    each distinct error or anomaly, once, with a stack
@@ -298,6 +300,27 @@ const stepAside = async () => {
 
 let browser = null;
 let session = null;
+/** What the page was up to, every five seconds, to tell what led up to a crash. */
+const trail = [];
+const breadcrumb = async () => {
+  try {
+    trail.push(
+      await session.page.evaluate(() => {
+        const { sim, camera, projectiles, fx, glow } = window.__aether;
+        const near = sim.realms.reduce((a, b) => (camera.position.distanceTo(b.center) < camera.position.distanceTo(a.center) ? b : a));
+        const info = window.__aetherRenderer.info;
+        return {
+          at: new Date().toISOString().slice(11, 19), sim: Math.round(sim.time), realm: near.def.id, cam: camera.position.toArray().map(Math.round),
+          frames: window.__soakFrames, heap: Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1048576), geo: info.memory.geometries, tex: info.memory.textures,
+          programs: info.programs?.length, shots: projectiles.list.length, fx: fx.list?.length, glow: glow.count, hollow: sim.hollow.length, last: sim.events.at(-1)?.text ?? null,
+        };
+      }),
+    );
+    if (trail.length > 60) trail.shift();
+  } catch {
+    // A page that cannot answer is reported by the sample.
+  }
+};
 const launch = async () => {
   await stepAside();
   if (!server) await serve();
@@ -306,10 +329,15 @@ const launch = async () => {
     headless: !args.show,
     defaultViewport: { width: 1600, height: 900 },
     protocolTimeout: 120_000,
-    args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'],
+    ...(args.dumps && { userDataDir: String(args.dumps), ignoreDefaultArgs: ['--disable-breakpad', '--disable-crash-reporter'] }),
+    args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', ...(args.dumps ? ['--enable-crash-reporter'] : [])],
   });
   const page = await browser.newPage();
   let crashed = false;
+  // Why a page died, which the 'error' event below does not say.
+  const devtools = await browser.target().createCDPSession();
+  devtools.on('Target.targetCrashed', (e) => logError('crash code', `${new Date().toISOString().slice(11, 19)} ${e.status} ${e.errorCode}`, { trail: trail.slice(-24) }));
+  await devtools.send('Target.setDiscoverTargets', { discover: true });
   page.on('pageerror', (e) => logError('pageerror', e.message, { stack: e.stack }));
   page.on('error', (e) => {
     crashed = true;
@@ -364,6 +392,8 @@ while (Date.now() < state.deadline && state.simTotal < simLimit) {
   let aside = false;
   for (let i = 0; i < 12 && !aside; i++) {
     await sleep(5000);
+    if (session.isCrashed()) break;
+    await breadcrumb();
     aside = await stepAside();
   }
   if (aside) {
@@ -396,8 +426,10 @@ while (Date.now() < state.deadline && state.simTotal < simLimit) {
   // Anomalies.
   if (s.nanCount) logError('anomaly', `Non-finite position or hp: ${s.nan.join(', ')}`, { simTime: s.simTime });
   if (s.farCount) logError('anomaly', `Actors far outside their realm: ${s.far.join(', ')}`, { simTime: s.simTime });
-  for (const id of s.hidden) if (!hiddenSince.has(id)) hiddenSince.set(id, s.simTime);
-  for (const [id, t] of hiddenSince) {
+  // A long journey is several crossings, often one straight after another: each is timed for itself.
+  const leg = (id) => s.hiddenInfo?.[id]?.activity ?? '';
+  for (const id of s.hidden) if (hiddenSince.get(id)?.leg !== leg(id)) hiddenSince.set(id, { leg: leg(id), t: s.simTime });
+  for (const [id, { t }] of hiddenSince) {
     if (!s.hidden.includes(id)) hiddenSince.delete(id);
     else if (s.simTime - t > 300) logError('anomaly', `Actor #${id} has been in transit (hidden) for over 5 sim minutes`, { simTime: s.simTime, info: s.hiddenInfo?.[id] });
   }

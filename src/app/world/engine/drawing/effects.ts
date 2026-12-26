@@ -137,13 +137,13 @@ export class Effects {
   /** Jagged electric arc between two points. */
   lightning(from: THREE.Vector3, to: THREE.Vector3, color: THREE.ColorRepresentation, dur = 0.25, width = 0.08): void {
     const pts: THREE.Vector3[] = [];
-    const segs = Math.max(4, Math.round(from.distanceTo(to) / 1.2));
+    const segs = Math.min(48, Math.max(4, Math.round(from.distanceTo(to) / 1.2)));
     const dir = to.clone().sub(from);
     const len = dir.length();
     for (let i = 0; i <= segs; i++) {
       const p = from.clone().addScaledVector(dir, i / segs);
       if (i > 0 && i < segs) {
-        const j = len * 0.06;
+        const j = Math.min(2.4, len * 0.06);
         p.x += (Math.random() * 2 - 1) * j;
         p.y += (Math.random() * 2 - 1) * j;
         p.z += (Math.random() * 2 - 1) * j;

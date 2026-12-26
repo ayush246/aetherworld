@@ -1,5 +1,6 @@
 /** What the world is drawn with: the renderer, the scene, the camera, and the light of sky and sun. */
 import * as THREE from 'three';
+import './drawing/look';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const EXPOSURE = 0.85;
@@ -46,6 +47,9 @@ export function createStage(container: HTMLElement): Stage {
   scene.add(hemi);
   const star = new THREE.DirectionalLight(0xd6e4ff, 2.2);
   star.castShadow = true;
+  // Drawn when world.ts asks for it.
+  star.shadow.autoUpdate = false;
+  star.shadow.needsUpdate = true;
   star.shadow.mapSize.set(SHADOW, SHADOW);
   const sc = star.shadow.camera;
   sc.left = -SHADOW_SPAN / 2;

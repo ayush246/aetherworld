@@ -1,5 +1,19 @@
 import * as THREE from 'three';
-import { fit } from '../drawing/models';
+import { fit, model } from '../drawing/models';
+
+/** Something to practise with, in the hand of a citizen's model. */
+export function woodenSword(root: THREE.Object3D): THREE.Mesh | null {
+  const hand = root.getObjectByName('handslotr');
+  const geo = model('outlaw_blade');
+  if (!hand || !geo) return null;
+  const m = new THREE.Mesh(geo, WOOD);
+  m.scale.set(1.25, 1.15, 2.4);
+  m.castShadow = true;
+  hand.add(m);
+  return m;
+}
+const WOOD = new THREE.MeshStandardMaterial({ color: 0x9a7448, roughness: 0.85 });
+WOOD.userData['shared'] = true;
 
 export interface Weapon {
   group: THREE.Group;

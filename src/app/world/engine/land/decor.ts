@@ -267,7 +267,7 @@ export class Decor {
     const hub = realm.def.id === 'nexus';
     for (let i = 0; i < 60; i++) {
       const p = realm.randomPoint(r + 5, rand);
-      if (realm.distToCenter(p) < (hub ? 40 : 17) + r || realm.obstacles.blocked(p.x, p.z, r, 0.8)) continue;
+      if (realm.distToCenter(p) < (hub ? 40 : 17) + r || realm.obstacles.blocked(p.x, p.z, r, 0.8) || realm.paved(p.x, p.z, r + 0.5)) continue;
       const far = (q: { x: number; z: number }, d: number) => Math.hypot(q.x - p.x, q.z - p.z) > d + r;
       if (!far(realm.training, 13) || !far(tribe.stockpile, 7) || realm.gates.some((g) => !far(g.pos, 10)) || realm.sites.some((s) => !far(s, s.r + 1))) continue;
       if (soc.nodesIn(realm).some((n) => !far(n.pos, 2.5)) || soc.works.in(tribe).some((w) => !far(w.pos, 4.5)) || taken.some((q) => !far(q, q.r + 1.5))) continue;
@@ -317,7 +317,7 @@ export class Decor {
       want.push({ x: realm.plaza.x + Math.cos(a) * d, z: realm.plaza.z + Math.sin(a) * d, yaw: -a + Math.PI / 2 });
     }
     for (const w of want) {
-      if (realm.obstacles.blocked(w.x, w.z, 0.5, 0.4) || !realm.contains(w.x, w.z, 1)) continue;
+      if (realm.obstacles.blocked(w.x, w.z, 0.5, 0.4) || realm.paved(w.x, w.z, 0.3) || !realm.contains(w.x, w.z, 1)) continue;
       const y = realm.height(w.x, w.z);
       realm.obstacles.add(w.x, w.z, 0.25);
       poles.push(new THREE.Matrix4().compose(new THREE.Vector3(w.x, y, w.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), w.yaw), new THREE.Vector3(1, 1, 1)));

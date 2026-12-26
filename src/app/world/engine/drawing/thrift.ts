@@ -3,18 +3,57 @@
  * through all of them several times a frame.
  */
 import * as THREE from 'three';
+import type { Flocks } from './flock';
 
 let skipHidden = false;
-// eslint-disable-next-line @typescript-eslint/unbound-method -- always called with its own `this`
-const updateAll = THREE.Object3D.prototype.updateMatrixWorld;
-THREE.Object3D.prototype.updateMatrixWorld = function (force?: boolean): void {
+const NONE: THREE.Object3D[] = [];
+
+/** Where a thing was, and in what, when its place in the world was last worked out. */
+type Posed = THREE.Object3D & { pose?: Float64Array; home?: THREE.Object3D | null };
+
+/** Whether it has moved since then. Most things in the world never do, and asking is cheaper than working it out again. */
+function moved(o: Posed): boolean {
+  const { position: p, quaternion: q, scale: s } = o;
+  const was = o.pose;
+  if (was && o.home === o.parent && was[0] === p.x && was[1] === p.y && was[2] === p.z && was[3] === q.x && was[4] === q.y && was[5] === q.z && was[6] === q.w && was[7] === s.x && was[8] === s.y && was[9] === s.z) return false;
+  const now = was ?? (o.pose = new Float64Array(10));
+  now[0] = p.x;
+  now[1] = p.y;
+  now[2] = p.z;
+  now[3] = q.x;
+  now[4] = q.y;
+  now[5] = q.z;
+  now[6] = q.w;
+  now[7] = s.x;
+  now[8] = s.y;
+  now[9] = s.z;
+  o.home = o.parent;
+  return true;
+}
+
+/** Work out where a thing is in the world, if it or (`stirred`) what it hangs on has moved. Returns whether it did. */
+export function place(o: THREE.Object3D, stirred: boolean): boolean {
+  if (o.matrixAutoUpdate && moved(o)) o.updateMatrix();
+  if (!o.matrixWorldNeedsUpdate && !stirred) return false;
+  if (o.matrixWorldAutoUpdate) {
+    if (o.parent) o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix);
+    else o.matrixWorld.copy(o.matrix);
+  }
+  o.matrixWorldNeedsUpdate = false;
+  return true;
+}
+
+/** The same for all that hangs on it: three.js's `updateMatrixWorld` from here on. */
+export function placeAll(this: THREE.Object3D, force = false): void {
   if (skipHidden && !this.visible) {
     // Worked out afresh when it is next shown.
     this.matrixWorldNeedsUpdate = true;
     return;
   }
-  updateAll.call(this, force);
-};
+  const stirred = place(this, force);
+  for (const c of this.children) c.updateMatrixWorld(stirred);
+}
+THREE.Object3D.prototype.updateMatrixWorld = placeAll;
 
 /** Things with a radius of fewer pixels than this are left out: a belt or a hand 200 m away. */
 const SPECK = 1.5;
@@ -61,14 +100,37 @@ THREE.Frustum.prototype.intersectsObject = function (o: THREE.Object3D): boolean
   return inView.call(this, o);
 };
 
-/** Draw without the parts of hidden things (people out of view, far realms) and without specks. */
-export function drawingOnlyShown(camera: THREE.PerspectiveCamera, height: number, draw: () => void): void {
+/**
+ * Make a scene hold just the things of `list`, for the moment and without what hangs on them, so that
+ * three.js needn't look through the thousands of others for each picture. Returns what undoes it.
+ */
+function only(scene: THREE.Scene, list: readonly THREE.Object3D[]): () => void {
+  const { children } = scene;
+  const theirs = list.map((o) => o.children);
+  for (const o of list) o.children = NONE;
+  scene.children = list as THREE.Object3D[];
+  return () => {
+    scene.children = children;
+    list.forEach((o, i) => (o.children = theirs[i]));
+  };
+}
+
+/** Draw (with new `shadows`, or those of the last frame) without the parts of hidden things (people out of view, far realms) and without specks, and what is alike together. */
+export function drawingOnlyShown(scene: THREE.Scene, camera: THREE.PerspectiveCamera, height: number, flocks: Flocks | null, shadows: boolean, draw: () => void): void {
   eye.copy(camera.position);
   pixels = height / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   skipHidden = true;
+  let back: (() => void) | null = null;
   try {
+    if (flocks) flocks.gather(camera, height, shadows);
+    else scene.updateMatrixWorld();
+    scene.matrixWorldAutoUpdate = false;
+    if (flocks?.rest.length) back = only(scene, flocks.rest);
     draw();
   } finally {
+    back?.();
+    scene.matrixWorldAutoUpdate = true;
+    flocks?.release();
     skipHidden = false;
   }
 }
@@ -78,8 +140,6 @@ function faint(o: THREE.Mesh): boolean {
   const ball = o.isMesh && !(o as THREE.InstancedMesh).isInstancedMesh ? o.geometry.boundingSphere : null;
   return !!ball && across(ball, o) < 9;
 }
-
-const NONE: THREE.Object3D[] = [];
 
 /**
  * Draws just the see-through things of a scene that has already been drawn this frame, so its
@@ -101,6 +161,8 @@ export class SeeThrough {
   collect(): void {
     this.soft.length = this.solid.length = this.lights.length = 0;
     this.scene.traverseVisible((o) => {
+      // In a flock, which is listed itself.
+      if (!o.layers.mask) return;
       if ((o as THREE.Light).isLight) this.lights.push(o);
       const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
       // Contact shadows would blacken thin blades, so grass counts as see-through too.
@@ -116,11 +178,8 @@ export class SeeThrough {
     // three.js would set up their materials again each time they changed from one to the other.
     // Their children are listed separately if they belong here.
     const { scene } = this;
-    const { children, background, matrixWorldAutoUpdate } = scene;
-    const all = [...this.lights, ...list];
-    const theirs = all.map((o) => o.children);
-    for (const o of all) o.children = NONE;
-    scene.children = all;
+    const { background, matrixWorldAutoUpdate } = scene;
+    const back = only(scene, [...this.lights, ...list]);
     scene.background = null;
     scene.matrixWorldAutoUpdate = false;
     const shadows = renderer.shadowMap.autoUpdate;
@@ -129,10 +188,9 @@ export class SeeThrough {
       renderer.render(scene, camera);
     } finally {
       renderer.shadowMap.autoUpdate = shadows;
-      scene.children = children;
+      back();
       scene.background = background;
       scene.matrixWorldAutoUpdate = matrixWorldAutoUpdate;
-      all.forEach((o, i) => (o.children = theirs[i]));
     }
   }
 }

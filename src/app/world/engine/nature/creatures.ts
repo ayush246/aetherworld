@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { ownSurface } from '../drawing/look';
 import { floats } from '../drawing/props';
 import { wind } from './wind';
 import { smooth } from '../maths';
@@ -250,6 +251,7 @@ export function creatureMaterials(b: Body, coat: THREE.ColorRepresentation = 0xf
         diffuseColor.rgb *= 1.0 + rim * 0.7;`,
       );
   };
+  ownSurface(skin);
   skin.customProgramCacheKey = () => 'creature';
   const shade = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   shade.onBeforeCompile = (s) => {

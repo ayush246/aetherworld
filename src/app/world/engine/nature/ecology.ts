@@ -379,6 +379,13 @@ export class Ecology {
     return c;
   }
 
+  /** Brought down by a hunter, who takes the meat. */
+  slay(a: Animal): void {
+    if (!a.alive) return;
+    this.tally.hunted++;
+    this.fall(a).meat = 0.1;
+  }
+
   private die(a: Animal, how: 'starved' | 'aged'): void {
     this.tally[how]++;
     this.fall(a);

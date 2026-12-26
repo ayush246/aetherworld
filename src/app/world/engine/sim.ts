@@ -3,7 +3,7 @@
  * news). The larger systems hang from it: society, rifts, things and deeds.
  */
 import * as THREE from 'three';
-import type { Actor } from './actor';
+import { Actor } from './actor';
 import { Brains } from './people/brain';
 import type { Ctx, EventKind, RealmView, SimEvent } from './ctx';
 import { DayNight } from './nature/daynight';
@@ -14,13 +14,19 @@ import { Minds } from './people/minds';
 import { Minion, type MinionOpts } from './powers/minions';
 import type { Pack } from './hollow/packs';
 import { Person } from './people/people';
-import { disciplineById, DISCIPLINES } from './powers/powers';
+import { type Discipline, disciplineById, DISCIPLINES } from './powers/powers';
 import { attitude } from './people/races';
 import { Realm, type RealmDef } from './land/realm';
 import { type RiftLog, Rifts } from './hollow/rifts';
-import { type UniverseSave, WORLD } from './save';
+import { type SavedPerson, type UniverseSave, WORLD } from './save';
 import { Society, type SocietySave } from './society/society';
 import { Things } from './things/things';
+import { Outings } from './society/outings';
+import { Ventures } from './society/ventures';
+import { Lairs } from './hollow/lairs';
+import { Wilds } from './land/wilds';
+import { BOUNTY, EDGE, fameOf, glory } from './people/renown';
+import type { SavedVenue } from './land/venue-plan';
 
 /** Evens out sparring: share of spar damage by discipline, set with tools/duels.mjs for the networks of generation 564 (measure again after training). */
 const SPAR_EDGE: Record<string, number> = { wildcaller: 1.03, phantom: 1.04, psychic: 1.02, elemental: 1.03, arcane: 1.04, engineer: 1.03 };
@@ -87,10 +93,17 @@ export class Simulation {
   /** Loose things, and what people do of their own accord. */
   things!: Things;
   deeds!: Deeds;
+  /** What goes on at the markets, taverns, theatres and arenas. */
+  outings!: Outings;
+  /** The open country between the realms, what lurks in it, and who goes there. */
+  wilds!: Wilds;
+  lairs!: Lairs;
+  ventures!: Ventures;
 
   // ------------------------------------------------------------ setup
 
-  buildRealms(ctx: Ctx): void {
+  /** `saved`: the universe that is to be continued, if any. Its venues stand where they stood, and new ones keep clear of what people have built. */
+  buildRealms(ctx: Ctx, saved: UniverseSave | null = null): void {
     this.ctx = ctx;
     // How far out the two rings of realms stand, and where they stood when they were floating islands.
     const [ring, farRing] = [900, 1750];
@@ -148,7 +161,12 @@ export class Simulation {
       a.addGate(b);
       b.addGate(a);
     }
-    for (const r of this.realms) r.build(ctx.scene);
+    const past = (saved?.world ?? 1) >= WORLD ? saved : null;
+    for (const r of this.realms) {
+      const t = past?.society?.tribes?.[r.def.id] as SocietySave['tribes'][string] | undefined;
+      const keep = [...(t?.towers ?? []).map(([x, z]) => ({ x, z, r: 4 })), ...(t?.works ?? []).map((w) => ({ x: w.x, z: w.z, r: 4 }))];
+      r.build(ctx.scene, keep.filter((k) => Number.isFinite(k.x + k.z)), past?.venues?.[r.def.id]);
+    }
     // The land that joins them, and a road or sea lane for every pair of gates.
     this.land = new Land(this.realms.map((r) => ({
       id: r.def.id, x: r.center.x, z: r.center.z, y: r.center.y, R: r.radius,
@@ -158,8 +176,16 @@ export class Simulation {
     for (const r of this.realms) r.outside = (x, z) => this.land.height(x, z);
     for (const route of this.land.routes) ctx.universe.connect(this.realmById(route.a)!, this.realmById(route.b)!, route);
     this.society = new Society(ctx, this);
+    for (const r of this.realms) {
+      r.openVenues();
+      this.society.clearGrounds(r);
+    }
     this.things = new Things(ctx, this);
     this.deeds = new Deeds(ctx, this);
+    this.outings = new Outings(ctx, this);
+    this.wilds = new Wilds(this.land, this.realms);
+    this.lairs = new Lairs(ctx, this, this.wilds);
+    this.ventures = new Ventures(ctx, this, this.wilds);
   }
 
   populate(ctx: Ctx): void {
@@ -171,10 +197,10 @@ export class Simulation {
         m.teleport(this.ground(r, r.shrine));
         this.add(m);
         for (let i = 0; i < 6; i++) this.spawnPerson(ctx, 'wielder', r, disc);
-        for (let i = 0; i < 12; i++) this.spawnPerson(ctx, 'citizen', r, null);
+        for (let i = 0; i < 15; i++) this.spawnPerson(ctx, 'citizen', r, null);
       } else {
         for (const d of DISCIPLINES) this.spawnPerson(ctx, 'wielder', r, d);
-        for (let i = 0; i < 30; i++) this.spawnPerson(ctx, 'citizen', r, null);
+        for (let i = 0; i < 36; i++) this.spawnPerson(ctx, 'citizen', r, null);
       }
       // Some residents work: a merchant at every stall, two guards at a castle's gates.
       const locals = this.people.filter((p) => p.kind === 'citizen' && p.home === r);
@@ -197,13 +223,13 @@ export class Simulation {
   }
 
   /** A Hollow appears (from a rift or a nest), optionally as part of a pack. */
-  spawnHollow(kind: HollowKind, realm: Realm, pos: THREE.Vector3, pack: Pack | null): Hollow {
+  spawnHollow(kind: HollowKind, realm: Realm, pos: THREE.Vector3, pack: Pack | null, quiet = false): Hollow {
     const h = new Hollow(this.ctx, kind, realm, pos);
     h.yaw = Math.random() * Math.PI * 2;
     h.pack = pack;
     if (pack) pack.members.push(h);
     this.add(h);
-    this.ctx.glow.emit({ pos: pos.clone().setY(pos.y + 1.5), count: 30, speed: 4, color: 0xff2a4a, color2: 0x220008, size: 0.4, life: 0.6, intensity: 3 });
+    if (!quiet) this.ctx.glow.emit({ pos: pos.clone().setY(pos.y + 1.5), count: 30, speed: 4, color: 0xff2a4a, color2: 0x220008, size: 0.4, life: 0.6, intensity: 3 });
     return h;
   }
 
@@ -213,6 +239,32 @@ export class Simulation {
     p.yaw = Math.random() * Math.PI * 2;
     this.add(p);
     return p;
+  }
+
+  /** Whether a realm could do with another fighter: a few more than it began with. */
+  roomToTrain(r: Realm): boolean {
+    let n = 0;
+    for (const p of this.people) if (p.home === r && (p.kind === 'wielder' || p.drill)) n++;
+    return n < (r.def.discipline ? 6 : DISCIPLINES.length) + 3;
+  }
+
+  schoolOf(id: string): Discipline | undefined {
+    return disciplineById(id);
+  }
+
+  /** What somebody would learn in a realm: its own discipline, or at the Nexus whichever has fewest there. */
+  schoolFor(r: Realm): Discipline {
+    const own = r.def.discipline && disciplineById(r.def.discipline);
+    if (own) return own;
+    const count = (d: Discipline) => this.people.filter((p) => p.home === r && (p.discipline === d || p.drill?.disc === d.id)).length + Math.random() * 0.5;
+    return DISCIPLINES.map((d) => ({ d, n: count(d) })).sort((a, b) => a.n - b.n)[0].d;
+  }
+
+  /** Somebody has become a wielder: they fight by what their discipline has learned. */
+  enlist(p: Person): void {
+    if (!p.discipline) return;
+    p.brainSlot = Simulation.brainSlotOf(p.discipline.id);
+    this.minds?.enrol(p.discipline.id, p);
   }
 
   add(a: Person | Hollow): void {
@@ -239,7 +291,7 @@ export class Simulation {
   /** Height of whatever is under a point anywhere in the world: a realm, open land or water. */
   heightAt(x: number, z: number): number {
     for (const r of this.realms) {
-      if ((x - r.center.x) ** 2 + (z - r.center.z) ** 2 < r.radius * r.radius) return r.height(x, z);
+      if ((x - r.center.x) ** 2 + (z - r.center.z) ** 2 < r.radius * r.radius) return r.footing(x, z);
     }
     return this.land.surface(x, z);
   }
@@ -350,11 +402,12 @@ export class Simulation {
     if (duel) amount *= 0.45 * this.edge((src as Person).discipline?.id ?? '');
     // Forged arms: a tribe's wielders hit the Hollow harder and take less from them.
     if (!duel && this.society) {
-      if (src instanceof Person && target instanceof Hollow) amount *= 1 + 0.08 * this.society.tribeOf(src.home).arms;
+      if (src instanceof Person && target instanceof Hollow) amount *= (1 + 0.08 * this.society.tribeOf(src.home).arms) * (1 + EDGE * src.gear);
       else if (src instanceof Hollow && target instanceof Person && target.isWielder) amount *= 1 - 0.05 * this.society.tribeOf(target.home).arms;
       // The Hollow drink a little of every wound they deal: essence toward a nest.
       if (src instanceof Hollow && src.pack && target instanceof Person) src.pack.essence += amount * 0.035;
     }
+    if (src && target instanceof Hollow) amount *= target.ward(src);
     if (target.armor > 0) amount *= 1 - Math.min(0.9, target.armor);
     if (target.shield > 0) {
       const absorbed = Math.min(target.shield, amount);
@@ -432,10 +485,20 @@ export class Simulation {
       if (src instanceof Person) {
         this.deeds.rescued(src, target);
         src.refreshTitle();
-        if (target.kind === 'brute') this.event('combat', `${src.name} felled a Hollow Brute`, src.css, target.realm);
+        this.reward(src, target);
+        if (target.great && target.kind !== 'nest') this.event('combat', `${src.name} felled ${/^[AEIOU]/.test(target.name) ? 'an' : 'a'} ${target.name}`, src.css, target.realm);
       }
-      this.ping(target.center, target.kind === 'brute' ? 6 : 1.5, null, target.realm);
+      this.ping(target.center, target.great ? 6 : 1.5, null, target.realm);
     }
+  }
+
+  /** There is a bounty on everything that comes out of a rift, and a name to be made. */
+  private reward(p: Person, target: Hollow): void {
+    const [coins, fame] = BOUNTY[target.kind];
+    const was = fameOf(p.fame);
+    p.earn(coins, fame);
+    const now = fameOf(p.fame);
+    if (now !== was && p.fame >= 180) this.event('life', `${p.name} is ${now.toLowerCase()} throughout the realms`, p.css, p.realm);
   }
 
   /** Thrown into deep water: nobody swims back from that. */
@@ -458,13 +521,17 @@ export class Simulation {
     return this.rifts.list.some((x) => x.realm === r && x.toSpawn.length > 0) || this.hollow.some((h) => h.alive && h.realm === r);
   }
 
+  /** What has been put up on the spars now being fought. */
+  private readonly stakes = new Map<Person, number>();
+
   activeDuels(): number {
     let n = 0;
     for (const p of this.people) if (p.duelWith && p.alive) n++;
     return n / 2;
   }
 
-  startDuel(a: Person, b: Person, raid = false): void {
+  /** `billed`: how it is announced, when it is a bout before a crowd. */
+  startDuel(a: Person, b: Person, raid = false, billed?: string): void {
     a.beginSpar(b, this.time, raid);
     b.beginSpar(a, this.time, raid);
     if (raid) {
@@ -472,12 +539,18 @@ export class Simulation {
       this.ping(a.pos.clone().lerp(b.pos, 0.5), 7, a, a.realm);
       return;
     }
+    const coins = a.stakeWith(b);
+    this.stakes.set(a, coins).set(b, coins);
+    if (billed) {
+      this.event('show', billed, a.css, a.realm);
+      return;
+    }
     const feud = attitude(a.race.id, b.race.id) < 0;
     this.event(
       'duel',
       feud
         ? `Old feud: ${a.name} the ${a.race.name} challenged ${b.name} the ${b.race.name}`
-        : `${a.name} challenged ${b.name} to a spar`,
+        : `${a.name} challenged ${b.name} to a spar${coins ? ` for ${coins} coins` : ''}`,
       a.css,
       a.realm,
     );
@@ -506,9 +579,16 @@ export class Simulation {
       this.minds?.spar(winner, loser, lead);
     }
     this.deeds.sparred(winner, loser);
+    // A little money changes hands, and a little glory.
+    const won = Math.min(loser.purse, this.stakes.get(winner) ?? 0);
+    loser.purse -= won;
+    winner.earn(won, glory(winner.fame, loser.fame));
+    this.stakes.delete(winner);
+    this.stakes.delete(loser);
     winner.wins++;
     winner.refreshTitle();
     loser.burn = 0;
+    if (this.outings.decided(winner, loser)) return;
     this.event('duel', `${winner.name} bested ${loser.name} in a spar`, winner.css, winner.realm);
     this.ping(winner.center, 4, winner, winner.realm);
   }
@@ -568,6 +648,7 @@ export class Simulation {
   update(dt: number): void {
     const ctx = this.ctx;
     this.time += dt;
+    Actor.plans = 2;
     this.day.update(this.time);
     this.brains.update(dt);
     this.runTimers();
@@ -576,6 +657,9 @@ export class Simulation {
     for (const p of this.people) p.update(ctx, dt);
     this.society.update(dt);
     this.deeds.company.update();
+    this.outings.update(dt);
+    this.lairs.update(dt);
+    this.ventures.update(dt);
     this.things.update(dt);
     for (let i = this.minions.length - 1; i >= 0; i--) {
       const m = this.minions[i];
@@ -618,7 +702,7 @@ export class Simulation {
     list.length = 0;
     let widest = 0;
     for (const a of this.actors) {
-      if (!a.alive || a.hidden || a.airborne || a.held) continue;
+      if (!a.alive || a.hidden || a.airborne || a.held || a.perched) continue;
       list.push(a);
       widest = Math.max(widest, a.radius);
     }
@@ -648,7 +732,7 @@ export class Simulation {
     }
     // Nobody stands inside walls, houses or rocks (crowd pushing included).
     for (const a of list) {
-      a.realm.obstacles.pushOut(a.pos, a.radius);
+      a.realm.obstacles.pushOut(a.pos, a.girth);
     }
   }
 
@@ -667,10 +751,12 @@ export class Simulation {
       events: this.events.map(({ time, kind, text, color, realm }) => ({ time, kind, text, color, realm })),
       ruins: Object.fromEntries(this.realms.map((r) => [r.def.id, r.structures.save()] as const).filter(([, list]) => list.length)),
       society: this.society.save(),
+      venues: Object.fromEntries(this.realms.map((r) => [r.def.id, r.venues.map((v): SavedVenue => [v.kind, v.x, v.z, v.yaw])])),
       minds: this.minds?.save(),
       wild: this.ctx.wild?.save(),
       pirates: this.ctx.pirates?.save(),
       things: this.things.save(),
+      lairs: this.lairs.save(),
       fellowships: this.deeds.company.fellowships,
     };
   }
@@ -697,7 +783,7 @@ export class Simulation {
     }
     let restored = 0;
     for (const sp of save.people) {
-      const p = pool.get(key(sp.kind, sp.disc, sp.home))?.shift();
+      const p = pool.get(key(sp.kind, sp.disc, sp.home))?.shift() ?? this.trained(sp, pool.get(key('citizen', null, sp.home)));
       if (!p) continue;
       p.applySave(sp, this.realmById(sp.realm) ?? p.home);
       restored++;
@@ -710,12 +796,16 @@ export class Simulation {
     this.society.load(save.society as SocietySave | undefined, (save.world ?? 1) < WORLD);
     this.minds?.load(save.minds);
     this.things.load(save.things);
+    this.lairs.load(save.lairs);
     this.deeds.company.load(save.fellowships);
     for (const p of this.people) p.willAt += this.time;
     this.rifts.opened = save.riftsOpened;
     this.defeated = save.defeated;
     // Spar cooldowns were set relative to a sim clock that started at 0.
-    for (const p of this.people) p.nextSpar += this.time;
+    for (const p of this.people) {
+      p.nextSpar += this.time;
+      p.roamAt += this.time;
+    }
     this.timers.forEach((t) => (t.at += this.time));
     this.events.length = 0;
     for (const e of save.events.slice(0, 49)) {
@@ -723,6 +813,16 @@ export class Simulation {
     }
     this.event('life', 'The universe resumes. Welcome back, Observer.', '#6fe2ff', this.nexus);
     return restored;
+  }
+
+  /** A saved fighter who was once a citizen: one of the citizens of their home becomes them. */
+  private trained(sp: SavedPerson, citizens: Person[] | undefined): Person | null {
+    const disc = sp.kind === 'wielder' && sp.disc ? disciplineById(sp.disc) : undefined;
+    const i = disc && citizens ? citizens.findLastIndex((p) => !p.race.model && !p.job) : -1;
+    if (i < 0) return null;
+    const [p] = citizens!.splice(i, 1);
+    p.become(this.ctx, disc!);
+    return p;
   }
 
   // ------------------------------------------------------------ HUD

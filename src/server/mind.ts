@@ -4,8 +4,9 @@
  * says why in their own words. It can't do anything else: the choice is a number from a list, the
  * words are shown and nothing more. Without Ollama the world gets along on its own.
  *
- * It runs on two processor threads, not on the graphics card, which the world needs for itself. With
- * four, thoughts came a few seconds sooner, but the picture ran at half the speed meanwhile.
+ * It runs on two processor threads, not on the graphics card, which the world needs for itself. Even so
+ * the picture slows down badly meanwhile, so the world only asks while nobody is watching it move, and
+ * hangs up when somebody is: then the model must stop at once.
  */
 import type { AskAmbition, AskTalk, Mind, MindAsk } from '../shared/mind';
 
@@ -95,8 +96,8 @@ export class Thinker {
     return this.model;
   }
 
-  /** Null: not now (too soon, nobody there, or nothing sensible came back). */
-  async think(ask: MindAsk): Promise<unknown> {
+  /** Null: not now (too soon, nobody there, or nothing sensible came back). `gone`: whoever asked no longer wants to know. */
+  async think(ask: MindAsk, gone?: AbortSignal): Promise<unknown> {
     if (this.busy || this.clock() - this.last < APART) return null;
     // Before the first wait, so that two can't slip in together.
     this.busy = true;
@@ -106,7 +107,7 @@ export class Thinker {
       const { prompt, format, read } = ask.kind === 'ambition' ? ambition(ask) : talk(ask);
       const res = await this.get(`${URL_}/api/chat`, {
         method: 'POST',
-        signal: AbortSignal.timeout(PATIENCE),
+        signal: AbortSignal.any([AbortSignal.timeout(PATIENCE), ...(gone ? [gone] : [])]),
         body: JSON.stringify({
           model,
           stream: false,

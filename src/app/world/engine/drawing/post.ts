@@ -28,12 +28,13 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   const ao = new N8AOPostPass(scene, camera, w, h);
   ao.setQualityMode('High');
   Object.assign(ao.configuration, {
-    // The usual 64 cost over a quarter of the whole frame, and nobody can tell them apart.
-    aoSamples: 24,
+    // The usual 64 cost over a quarter of the whole frame, and nobody can tell them apart from 16.
+    aoSamples: 16,
     aoRadius: 3,
     distanceFalloff: 1.2,
     intensity: 2.6,
-    halfRes: false,
+    // At half the size, and laid over the picture along its edges: a third of the cost.
+    halfRes: true,
     gammaCorrection: false,
     color: new THREE.Color(0, 0, 0.02),
   });
@@ -81,8 +82,8 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
       composer.render(dt);
     },
     setSize(width, height) {
+      // Sizes every pass as well, to as many pixels as the renderer draws.
       composer.setSize(width, height);
-      ao.setSize(width, height);
     },
     setDaylight(k) {
       ao.configuration.intensity = 1.6 + k * 1.4;

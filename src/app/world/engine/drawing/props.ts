@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 export interface PropPart {
@@ -93,6 +94,81 @@ function fallback(name: string): PropPart[] {
   if (name === 'barrel') return [{ geo: new THREE.CylinderGeometry(0.09, 0.09, 0.2, 10).translate(0, 0.1, 0), mat: flat(0x7a5232) }];
   if (name.startsWith('crate')) return [{ geo: new THREE.BoxGeometry(0.14, 0.14, 0.14).translate(0, 0.07, 0), mat: flat(0x9a7044) }];
   return [{ geo: new THREE.BoxGeometry(0.2, 0.2, 0.2).translate(0, 0.1, 0), mat: flat(0xaaaaaa) }];
+}
+
+/** What a part of a prop is made of, told from the colour its maker gave it. */
+export type Stuff = 'stone' | 'plaster' | 'wood' | 'colour' | 'roof';
+
+function stuffOf(r: number, g: number, b: number, height: number): Stuff {
+  const [most, least] = [Math.max(r, g, b), Math.min(r, g, b)];
+  const strong = most > 0 ? (most - least) / most : 0;
+  if (strong < 0.22) return most > 0.8 ? 'plaster' : 'stone';
+  // Browns: red leads, green follows, blue is last.
+  if (r >= g && g >= b && most < 0.86 && strong < 0.78 && (r - g) / (most - least) > 0.3) return 'wood';
+  return height > 0.72 ? 'roof' : 'colour';
+}
+
+const remakes = new Map<string, [Stuff, THREE.BufferGeometry][]>();
+
+/**
+ * A prop taken apart by what it is made of, to be put together again from the materials of the place
+ * it stands in. The packs paint everything from one bright palette; a tower in a town of black slate
+ * has to be of black slate.
+ */
+export function remade(name: string, material: (stuff: Stuff) => THREE.Material): PropPart[] {
+  let sorted = remakes.get(name);
+  if (!sorted) {
+    sorted = [];
+    const parts = prop(name);
+    const top = Math.max(...parts.map(({ geo }) => new THREE.Box3().setFromBufferAttribute(geo.attributes['position'] as THREE.BufferAttribute).max.y));
+    for (const { geo, mat } of parts) {
+      const map = (mat as THREE.MeshStandardMaterial).map;
+      const uv = geo.attributes['uv'];
+      if (!map?.image || !uv) return prop(name);
+      const image = map.image as ImageBitmap;
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const pen = canvas.getContext('2d')!;
+      pen.drawImage(image, 0, 0);
+      const pixels = pen.getImageData(0, 0, image.width, image.height).data;
+      map.updateMatrix();
+      const at = new THREE.Vector2();
+      const faces = new Map<Stuff, number[]>();
+      const count = geo.index ? geo.index.count : uv.count;
+      for (let i = 0; i < count; i += 3) {
+        const v = [0, 1, 2].map((k) => (geo.index ? geo.index.getX(i + k) : i + k));
+        at.set(0, 0);
+        let y = 0;
+        for (const k of v) {
+          at.x += uv.getX(k) / 3;
+          at.y += uv.getY(k) / 3;
+          y += geo.attributes['position'].getY(k) / 3;
+        }
+        at.applyMatrix3(map.matrix);
+        const o = (Math.min(image.height - 1, Math.floor((at.y - Math.floor(at.y)) * image.height)) * image.width + Math.min(image.width - 1, Math.floor((at.x - Math.floor(at.x)) * image.width))) * 4;
+        const stuff = stuffOf(pixels[o] / 255, pixels[o + 1] / 255, pixels[o + 2] / 255, y / top);
+        const list = faces.get(stuff);
+        if (list) list.push(...v);
+        else faces.set(stuff, [...v]);
+      }
+      for (const [stuff, index] of faces) {
+        const part = new THREE.BufferGeometry();
+        for (const k of ['position', 'normal']) part.setAttribute(k, geo.attributes[k]);
+        part.setIndex(index);
+        sorted.push([stuff, part]);
+      }
+    }
+    // One part for each stuff, however many pieces the maker built it of.
+    const whole = [...new Set(sorted.map(([stuff]) => stuff))].map((stuff): [Stuff, THREE.BufferGeometry] => {
+      const pieces = sorted!.filter((s) => s[0] === stuff).map((s) => s[1]);
+      const geo = pieces.length > 1 ? mergeGeometries(pieces) : pieces[0];
+      geo.computeBoundingSphere();
+      geo.userData['shared'] = true;
+      return [stuff, geo];
+    });
+    sorted = whole;
+    remakes.set(name, sorted);
+  }
+  return sorted.map(([stuff, geo]) => ({ geo, mat: material(stuff) }));
 }
 
 export function prop(name: string): PropPart[] {

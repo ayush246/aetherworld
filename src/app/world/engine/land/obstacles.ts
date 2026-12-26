@@ -35,7 +35,20 @@ export class Obstacles {
   }
 
   add(x: number, z: number, r: number): void {
-    const s: Solid = { x, z, r, q: 0 };
+    this.enter({ x, z, r, q: 0 });
+  }
+
+  /** Take away every solid for which `gone` holds. */
+  clear(gone: (s: Solid) => boolean): void {
+    const left = this.list.filter((s) => !gone(s));
+    if (left.length === this.list.length) return;
+    this.list.length = 0;
+    this.grid.clear();
+    for (const s of left) this.enter(s);
+  }
+
+  private enter(s: Solid): void {
+    const { x, z, r } = s;
     this.list.push(s);
     this.maxR = Math.max(this.maxR, r);
     const x0 = Math.floor((x - r) / CELL);

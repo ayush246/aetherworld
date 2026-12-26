@@ -6,7 +6,7 @@ const REFRESH_MS = 250;
 /** Pixels along a side of the picture of the land. */
 const DETAIL = 176;
 
-/** The world from above: the realms in their holders' colours, the ships, and where the camera is. Click to fly. */
+/** The world from above: the realms in their holders' colours, the ships, the lairs and parties in the open country, and where the camera is. Click to fly. */
 @Component({
   selector: 'app-mini-map',
   template: `
@@ -21,6 +21,16 @@ const DETAIL = 176;
           </g>
         }
         @if (marks(); as k) {
+          @for (l of k.lairs; track l.key) {
+            <path class="lair" [class.held]="l.held" d="M0 -62 L58 44 L-58 44 Z" [attr.transform]="'translate(' + l.x + ' ' + l.z + ')'" (click)="store.visit(l.key)">
+              <title>{{ l.name }}</title>
+            </path>
+          }
+          @for (p of k.parties; track p.key) {
+            <circle class="ship" r="38" [attr.cx]="p.x" [attr.cy]="p.z" [attr.fill]="p.css" (click)="store.visit(p.key)">
+              <title>{{ p.name }}</title>
+            </circle>
+          }
           @for (s of k.ships; track s.key) {
             <rect class="ship" x="-42" y="-42" width="84" height="84" [attr.fill]="s.css" [attr.transform]="'translate(' + s.x + ' ' + s.z + ') rotate(45)'" (click)="store.visit(s.key)">
               <title>{{ s.name }}</title>
@@ -55,6 +65,7 @@ const DETAIL = 176;
       opacity: 0.85;
     }
     g,
+    .lair,
     .ship {
       cursor: pointer;
     }
@@ -80,6 +91,14 @@ const DETAIL = 176;
     .ship {
       stroke: rgba(5, 8, 16, 0.85);
       stroke-width: 18;
+    }
+    .lair {
+      fill: #8a93a6;
+      stroke: rgba(5, 8, 16, 0.85);
+      stroke-width: 16;
+    }
+    .lair.held {
+      fill: #ff5a6e;
     }
     .eye {
       fill: #fff;

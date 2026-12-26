@@ -663,7 +663,7 @@ export class Works {
       const d = 8 + Math.random() * 18 + i * 0.15;
       const x = c.x + Math.cos(a) * d;
       const z = c.z + Math.sin(a) * d;
-      if (!r.contains(x, z, 8) || r.obstacles.blocked(x, z, radius + 0.6, 1)) continue;
+      if (!r.contains(x, z, 8) || r.obstacles.blocked(x, z, radius + 0.6, 1) || r.paved(x, z, radius + 0.6)) continue;
       if (near([t.stockpile], x, z, 6.5) || near([r.shrine], x, z, 11) || near([r.training], x, z, 14)) continue;
       if (near(r.gates.map((g) => g.pos), x, z, 12) || near(r.homes.map((h) => h.door), x, z, radius + 2.5)) continue;
       if (near(r.spots.map((s) => s.pos), x, z, radius + 1.8) || near(this.society.nodesIn(r).map((n) => n.pos), x, z, radius + 2.4)) continue;

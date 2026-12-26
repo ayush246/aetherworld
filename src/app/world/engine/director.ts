@@ -678,12 +678,30 @@ export class Director {
     // Keep the camera above the ground and the water.
     const g = this.ctx.sim.heightAt(cam.position.x, cam.position.z) + 1.2;
     if (cam.position.y < g) cam.position.y = g;
+    this.keepOut(cam);
     // Screen shake.
     if (this.ctx.shake > 0) {
       const s = this.ctx.shake * 0.4;
       cam.position.x += (Math.random() - 0.5) * s;
       cam.position.y += (Math.random() - 0.5) * s;
       this.ctx.shake = Math.max(0, this.ctx.shake - dt * 1.5);
+    }
+  }
+
+  /**
+   * Nothing passes through the camera: near the ground it goes round walls, trees and people's
+   * houses, and well above it draws nothing closer than it needs to, as what lies flat on far ground
+   * flickers otherwise.
+   */
+  private keepOut(cam: THREE.PerspectiveCamera): void {
+    const { sim } = this.ctx;
+    const r = this.fly >= 1 ? sim.realmAt(cam.position) : null;
+    const up = cam.position.y - sim.heightAt(cam.position.x, cam.position.z);
+    if (r && up < 4) r.obstacles.pushOut(cam.position, 0.5);
+    const near = THREE.MathUtils.clamp((up - 45) * 0.012, 0.1, 3);
+    if (Math.abs(near - cam.near) > cam.near * 0.08) {
+      cam.near = near;
+      cam.updateProjectionMatrix();
     }
   }
 

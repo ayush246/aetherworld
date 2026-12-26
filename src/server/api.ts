@@ -130,7 +130,10 @@ export function universeApi(dataFile: string): { router: Router; close(): void }
       res.status(400).json({ error: 'invalid question' });
       return;
     }
-    const answer = await thinker.think(req.body);
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const answer = await thinker.think(req.body, gone.signal);
+    if (gone.signal.aborted) return;
     if (answer) res.json(answer);
     else res.status(204).end();
   });

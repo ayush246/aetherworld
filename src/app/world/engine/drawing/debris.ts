@@ -8,9 +8,8 @@
 import * as THREE from 'three';
 import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import type { Realm } from '../land/realm';
+import { groups, loadRapier, type Rapier } from './rapier';
 import { surfaced } from './surfaces';
-
-type Rapier = typeof RAPIER_NS;
 
 const MAX = 140;
 const LIFE = 8;
@@ -24,7 +23,6 @@ const CATCH_UP = 3;
  * stack their ground, and heaps of chunks pressing on each other cost tens of milliseconds a frame.
  */
 const CHUNK = 0x8000;
-const groups = (is: number, meets: number) => ((is << 16) | meets) >>> 0;
 const PATCH = 26;
 const CELLS = 10;
 
@@ -85,10 +83,8 @@ export class Debris {
   }
 
   private load(): Promise<void> {
-    this.loading ??= import('@dimforge/rapier3d-compat')
-      .then(async (mod) => {
-        const R = (mod.default ?? mod);
-        await R.init();
+    this.loading ??= loadRapier()
+      .then((R) => {
         this.R = R;
         const world = new R.World({ x: 0, y: -22, z: 0 });
         // The engine is only compiled as it is first used, so drop something once now.
@@ -144,7 +140,7 @@ export class Debris {
         const x = at.x + (i / CELLS - 0.5) * PATCH;
         const z = at.z + (j / CELLS - 0.5) * PATCH;
         verts[v++] = x;
-        verts[v++] = realm.height(x, z);
+        verts[v++] = realm.footing(x, z);
         verts[v++] = z;
       }
     }

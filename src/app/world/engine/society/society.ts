@@ -156,6 +156,27 @@ export class Society {
     return p;
   }
 
+  /** What grew where a venue now stands grows somewhere else instead. */
+  clearGrounds(r: Realm): void {
+    const rand = seeded(r.def.seed * 53 + 29);
+    const stock = this.tribeOf(r).stockpile;
+    for (const n of this.nodesIn(r)) {
+      if (!r.paved(n.pos.x, n.pos.z, 1.8)) continue;
+      const { x, z } = n.pos;
+      r.obstacles.clear((s) => Math.hypot(s.x - x, s.z - z) < 0.01);
+      for (let i = 0; i < 200; i++) {
+        const p = r.randomPoint(16, rand);
+        if (r.distToCenter(p) < 18 || r.paved(p.x, p.z, 2.5) || r.obstacles.blocked(p.x, p.z, 2.2, 0.5) || Math.hypot(stock.x - p.x, stock.z - p.z) < 10) continue;
+        if (this.nodesIn(r).some((o) => o !== n && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 6)) continue;
+        n.pos.copy(p);
+        n.dirty = true;
+        break;
+      }
+      if (n.kind === 'wood') r.obstacles.add(n.pos.x, n.pos.z, 0.6);
+      if (n.kind === 'stone') r.obstacles.add(n.pos.x, n.pos.z, 0.9 * n.size);
+    }
+  }
+
   tribeOf(r: Realm): Tribe {
     return this.byRealm.get(r)!;
   }
@@ -193,7 +214,7 @@ export class Society {
     for (let i = 0; i < 40; i++) {
       const p = r.randomPoint(14);
       if (r.distToCenter(p) < 38) continue;
-      if (p.distanceTo(t.stockpile) < 30) continue;
+      if (p.distanceTo(t.stockpile) < 30 || r.paved(p.x, p.z, 4)) continue;
       if (r.sites.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < s.r + 10)) continue;
       return p;
     }
@@ -333,7 +354,7 @@ export class Society {
     const now = sim.time;
     const citizens = sim.people.filter((p) => p.kind === 'citizen' && p.home === t.realm);
     // Newcomers settle where food is plentiful.
-    if (t.store.food > 60 && t.grown < 6 && citizens.length < (t.realm.def.id === 'nexus' ? 36 : 18)) {
+    if (t.store.food > 60 && t.grown < 6 && citizens.length < (t.realm.def.id === 'nexus' ? 42 : 21)) {
       t.store.food -= 30;
       t.grown++;
       this.stats.newcomers++;
@@ -400,7 +421,7 @@ export class Society {
       const d = 12 + rand() * 14;
       const x = c.x + Math.cos(a) * d;
       const z = c.z + Math.sin(a) * d;
-      if (!r.contains(x, z, 10) || r.obstacles.blocked(x, z, 3, 1)) continue;
+      if (!r.contains(x, z, 10) || r.obstacles.blocked(x, z, 3, 1) || r.paved(x, z, 3)) continue;
       if (t.towers.some((o) => Math.hypot(o.pos.x - x, o.pos.z - z) < 20)) continue;
       if (r.gates.some((g) => Math.hypot(g.pos.x - x, g.pos.z - z) < 12)) continue;
       return new THREE.Vector3(x, r.height(x, z), z);

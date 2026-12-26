@@ -32,6 +32,22 @@ describe('findRoute', () => {
     expect(touches(o, from, route.points)).toBe(false);
   });
 
+  it('gets all the way to an open goal close beside a wall', () => {
+    const o = new Obstacles();
+    // The goal is on open ground, but the grid's nearest point to it is in the wall behind.
+    for (let z = -6; z <= 6; z += 0.5) o.add(10.6, z, 0.4);
+    o.add(5, 0, 1.5);
+    const from = { x: 0, z: 0 };
+    const goal = { x: 9.76, z: 0 };
+    expect(o.blocked(goal.x, goal.z, R)).toBe(false);
+    for (const closely of [false, true]) {
+      const route = findRoute(o, from, goal, R, inside, closely)!;
+      expect(route.short).toBe(false);
+      expect(route.points.at(-1)).toEqual(goal);
+      expect(touches(o, from, route.points)).toBe(false);
+    }
+  });
+
   it('stops beside a goal that is inside something solid', () => {
     const o = new Obstacles();
     o.add(20, 0, 3);
@@ -54,6 +70,18 @@ describe('reach', () => {
     expect(reach.has(-30, 12)).toBe(true);
     expect(reach.has(20, 0)).toBe(false);
     expect(reach.has(200, 0)).toBe(false);
+  });
+
+  it('does not take a gap too narrow to pass for a way in', () => {
+    // A fence of thin posts a metre apart: grid cells on both sides are open, but nobody fits between.
+    const fence = new Obstacles();
+    for (let i = -7; i <= 7; i++) for (const s of [-1, 1]) {
+      fence.add(i, s * 6.75, 0.2);
+      fence.add(s * 6.75, i, 0.2);
+    }
+    const land = new Reach(fence, 0, 0, 50, 0.45);
+    expect(land.has(0, 0)).toBe(false);
+    expect(land.has(20, 0)).toBe(true);
   });
 
   it('finds the nearest way out', () => {

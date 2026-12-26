@@ -64,6 +64,11 @@ export class ResourceNode {
     return NODE_MAX[this.kind];
   }
 
+  /** How far round its middle one cannot walk through it. */
+  get bulk(): number {
+    return { wood: 0.6, stone: 1.3 * this.size, food: 0.6 * this.size, aether: 0.45 }[this.kind];
+  }
+
   take(n: number): number {
     const got = Math.min(n, Math.floor(this.amount));
     if (got > 0) {
@@ -149,6 +154,9 @@ function gathered(realm: Realm): Record<string, PropPart[]> {
   };
 }
 
+/** A stump has the bark of its tree. */
+const stump = (name: string, tree: PropPart[]): PropPart[] => prop(name).map((p) => ({ geo: p.geo, mat: tree[0].mat }));
+
 const ROCKS = [boulder(5), boulder(12)];
 const bushGeo = new THREE.IcosahedronGeometry(0.9, 1).scale(1, 0.75, 1).translate(0, 0.55, 0);
 /** A little bunch. */
@@ -200,8 +208,8 @@ export class RealmNodes {
     const berry = new THREE.MeshStandardMaterial({ color: 0xff5a4a, emissive: 0xff3a2a, emissiveIntensity: 0.35, roughness: 0.5 });
     this.layers['treeA'] = new NodeLayer(parts['treeA'], n, g);
     this.layers['treeB'] = new NodeLayer(parts['treeB'], n, g);
-    this.layers['stumpA'] = new NodeLayer(prop('tree_single_A_cut'), n, g);
-    this.layers['stumpB'] = new NodeLayer(prop('tree_single_B_cut'), n, g);
+    this.layers['stumpA'] = new NodeLayer(stump('tree_single_A_cut', parts['treeA']), n, g);
+    this.layers['stumpB'] = new NodeLayer(stump('tree_single_B_cut', parts['treeB']), n, g);
     this.layers['rockA'] = new NodeLayer(parts['rockA'], n, g);
     this.layers['rockB'] = new NodeLayer(parts['rockB'], n, g);
     this.layers['bush'] = new NodeLayer([{ geo: leaves ?? bushGeo, mat: leaf }], n, g);

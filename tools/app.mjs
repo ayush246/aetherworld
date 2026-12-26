@@ -1,11 +1,20 @@
 // `npm run app` (or the desktop shortcut): Aetherfall in a window of its own, with the real save.
 // Starts the built universe, opens it in an Edge or Chrome app window, and stops when that closes.
-// Build first with `npm run build` whenever the code changes.
+// Build first with `npm run build` whenever the code changes. Aetherfall.exe (tools/desktop.mjs) does the same
+// without a browser; this is for when that is not there or not wanted.
 //
 //   --data <file>    use another save (for tests)
 //   --query <text>   added to the address, e.g. demo
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,14 +59,32 @@ function windowOpen() {
   }
 }
 
+/** Whether Aetherfall.exe is open: like a browser, it keeps a file of its own locked. */
+function desktopOpen() {
+  try {
+    closeSync(openSync(join(home, 'desktop', 'lockfile'), 'r+'));
+    return false;
+  } catch (err) {
+    return err.code !== 'ENOENT';
+  }
+}
+
 /** Started from the shortcut there is no console to read, so problems get a message box. */
 function fail(text) {
   console.error(text);
   log(`failed: ${text}`);
-  spawnSync('powershell', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($env:AETHERFALL_MSG, "Aetherfall")'], {
-    env: { ...process.env, AETHERFALL_MSG: text },
-    windowsHide: true,
-  });
+  spawnSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      'Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($env:AETHERFALL_MSG, "Aetherfall")',
+    ],
+    {
+      env: { ...process.env, AETHERFALL_MSG: text },
+      windowsHide: true,
+    },
+  );
   process.exit(1);
 }
 
@@ -76,7 +103,9 @@ const browser = [
   [process.env.ProgramFiles, 'Microsoft/Edge/Application/msedge.exe'],
   [process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe'],
   [process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'],
-].map(([dir, exe]) => join(dir ?? '', exe)).find((p) => existsSync(p));
+]
+  .map(([dir, exe]) => join(dir ?? '', exe))
+  .find((p) => existsSync(p));
 if (!browser) fail('Neither Microsoft Edge nor Google Chrome was found.');
 
 const server = join(root, 'dist', 'ui-section', 'server', 'server.mjs');
@@ -92,11 +121,20 @@ async function serve() {
   log(`port ${port} is ${found}`);
   if (found === 'other') fail(`Port ${port} is in use by another program.`);
   if (found === 'up') return;
-  const env = { ...process.env, PORT: port, NG_ALLOWED_HOSTS: process.env.NG_ALLOWED_HOSTS || 'localhost' };
+  const env = {
+    ...process.env,
+    PORT: port,
+    NG_ALLOWED_HOSTS: process.env.NG_ALLOWED_HOSTS || 'localhost',
+  };
   // The real save, never a test save left over in the environment.
   delete env.UNIVERSE_DATA;
   if (arg('data')) env.UNIVERSE_DATA = resolve(arg('data'));
-  const child = spawn(process.execPath, [server], { cwd: root, env, stdio: 'inherit', windowsHide: true });
+  const child = spawn(process.execPath, [server], {
+    cwd: root,
+    env,
+    stdio: 'inherit',
+    windowsHide: true,
+  });
   own = child;
   let ended = false;
   child.on('exit', (code) => {
@@ -106,16 +144,31 @@ async function serve() {
   });
   const until = Date.now() + 20000;
   while ((await probe()) !== 'up') {
-    if (ended || Date.now() > until) fail('The Aetherfall server did not start. Run "npm start" in the project folder to see why.');
+    if (ended || Date.now() > until)
+      fail(
+        'The Aetherfall server did not start. Run "npm start" in the project folder to see why.',
+      );
     await sleep(200);
   }
   log('server is up');
 }
 
+if (!arg('data') && desktopOpen())
+  fail(
+    "Aetherfall is already open. Close that window first: two would write over each other's save.",
+  );
+
 await serve();
 const win = spawn(
   browser,
-  [`--app=${url}${arg('query') ? `?${arg('query')}` : ''}`, `--user-data-dir=${profile}`, '--start-maximized', '--no-first-run', '--no-default-browser-check', '--disable-background-mode'],
+  [
+    `--app=${url}${arg('query') ? `?${arg('query')}` : ''}`,
+    `--user-data-dir=${profile}`,
+    '--start-maximized',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-mode',
+  ],
   { stdio: 'ignore' },
 );
 let running = true;

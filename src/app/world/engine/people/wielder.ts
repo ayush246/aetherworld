@@ -11,7 +11,7 @@ import type { Realm } from '../land/realm';
 import { walkToGate } from './travel';
 
 /** What a hungry wielder will drop to go and eat. */
-const WIELDER_HUNGER_BREAKS: ReadonlySet<string> = new Set(['idle', 'wander', 'train', 'meditate', 'chat', 'watch', 'rest', 'make', 'pursue', 'heed']);
+const WIELDER_HUNGER_BREAKS: ReadonlySet<string> = new Set(['idle', 'wander', 'train', 'meditate', 'chat', 'watch', 'rest', 'make', 'pursue', 'heed', 'outing']);
 
 export function thinkWielder(me: Person, ctx: Ctx, dt: number): void {
   const sim = ctx.sim;
@@ -29,7 +29,7 @@ export function thinkWielder(me: Person, ctx: Ctx, dt: number): void {
       } else if (me.band && me.hunger >= 1 && !me.duelWith) {
         // Starving on campaign: drop out of the warband and find food.
         sim.society.campaigns.leave(me, 'Too hungry to fight on');
-      } else if (me.hunger > 0.88 && !me.band && !me.duelWith && WIELDER_HUNGER_BREAKS.has(me.state)) {
+      } else if (me.hunger > 0.88 && !me.band && !me.venture && !me.duelWith && WIELDER_HUNGER_BREAKS.has(me.state)) {
         // Too hungry to keep training: go and eat.
         const soc = sim.society;
         const here = soc.tribeOf(me.realm);
@@ -52,8 +52,10 @@ export function thinkWielder(me: Person, ctx: Ctx, dt: number): void {
         }
         return;
       }
-      // Badly hurt: fall back toward a tower, the stockpile or the shrine to recover, then return.
-      if (me.kind === 'wielder' && me.hp < me.maxHp * 0.22 && ctx.sim.time > me.retreatAt) {
+      if (me.hp < me.maxHp * 0.4 && me.sup(ctx)) return;
+      // Badly hurt: fall back toward a tower, the stockpile or the shrine to recover, then return. The bold
+      // leave it late; the careful, and those who are outnumbered, do not.
+      if (me.kind === 'wielder' && me.hp < me.maxHp * 0.5 && ctx.sim.time > me.retreatAt && me.hp < me.maxHp * me.nerve(...odds(me, ctx))) {
         me.retreatAt = ctx.sim.time + 50;
         me.goal.copy(safePlace(me, ctx, t));
         ctx.sim.society.stats.retreats++;
@@ -93,6 +95,12 @@ export function thinkWielder(me: Person, ctx: Ctx, dt: number): void {
       return;
     case 'heed':
       me.heedOn(dt);
+      return;
+    case 'outing':
+      sim.outings.act(me, dt);
+      return;
+    case 'venture':
+      sim.ventures.act(me, dt);
       return;
     case 'make':
       doMake(me, ctx, dt);
@@ -178,6 +186,11 @@ function decideWielder(me: Person, ctx: Ctx): void {
     }
     return;
   }
+  // Out beyond the border there is only the way there and the way home.
+  if (me.venture) {
+    ctx.sim.ventures.consider(me);
+    return;
+  }
   // Hungry: eat at home, or wherever friends keep food.
   if (me.hunger > 0.75 && !me.band) {
     const here = ctx.sim.society.tribeOf(r);
@@ -209,8 +222,15 @@ function decideWielder(me: Person, ctx: Ctx): void {
     me.plan = null;
   }
   me.plan = null;
+  if (me.hp < me.maxHp * 0.55) {
+    me.goal.copy(me.pointNear(r.shrine, 2.5, r.def.id === 'nexus' ? 12 : 4.5));
+    me.setState('meditate');
+    return;
+  }
+  if (ctx.sim.ventures.consider(me)) return;
   if (ctx.sim.deeds.consider(me)) return;
   if (tryMake(me, ctx, 0.12)) return;
+  if (ctx.sim.outings.consider(me)) return;
   const roll = Math.random();
   if (roll < 0.15 && ctx.sim.time > me.nextSpar && ctx.sim.activeDuels() < 3) {
     const partner = findSparPartner(me, ctx);
@@ -227,6 +247,8 @@ function decideWielder(me: Person, ctx: Ctx): void {
     me.setState('meditate');
   } else if (roll < 0.58 && r.gates.length && ctx.sim.time > me.restlessAt) {
     const dest = whereNext(me, ctx);
+    // Not everybody keeps to the road.
+    if (Math.random() < 0.3 + me.will.is('curious') * 0.45 && ctx.sim.ventures.trek(me, dest)) return;
     me.plan = dest;
     me.planWhy = dest === me.home ? 'Heading home' : 'Journeying';
     me.routeTo(ctx, dest);
@@ -262,8 +284,8 @@ function findSparPartner(me: Person, ctx: Ctx): Person | null {
   // Old feuds run deep: a rival people's fighter is challenged first when one is about.
   const grudge = Math.random() < 0.6;
   for (const p of ctx.sim.people) {
-    if (p === me || p.kind !== 'wielder' || !p.alive || p.realm !== me.realm || p.transit || p.band) continue;
-    if (p.duelWith || p.state === 'fight' || p.state === 'gate' || p.state === 'make' || p.hp < p.maxHp * 0.8 || ctx.sim.time < p.nextSpar) continue;
+    if (p === me || p.kind !== 'wielder' || !p.alive || p.realm !== me.realm || p.transit || p.band || p.venture) continue;
+    if (p.duelWith || p.state === 'fight' || p.state === 'gate' || p.state === 'make' || p.state === 'outing' || p.hp < p.maxHp * 0.8 || ctx.sim.time < p.nextSpar) continue;
     if (p.pos.distanceTo(me.pos) > 50) continue;
     if (!grudge || me.will.likes(p.name) < -0.25 || attitude(me.race.id, p.race.id) < 0) return p;
     first ??= p;
@@ -271,8 +293,21 @@ function findSparPartner(me: Person, ctx: Ctx): Person | null {
   return first;
 }
 
+/** How many are against them close by, and how many of their own are beside them. */
+function odds(me: Person, ctx: Ctx): [foes: number, friends: number] {
+  let foes = 0;
+  let friends = 0;
+  for (const a of ctx.sim.actors) {
+    if (a === me || !a.alive || a.hidden || a.realm !== me.realm || a.pos.distanceToSquared(me.pos) > 20 * 20) continue;
+    if (a.team === 'hollow') foes++;
+    else if ((a as Partial<Person>).isWielder) friends++;
+  }
+  return [foes, friends];
+}
+
 /** Somewhere to recover: a finished tower, the stockpile or the shrine, whichever is away from the foe. */
 function safePlace(me: Person, ctx: Ctx, foe: Actor): THREE.Vector3 {
+  if (me.realm.isWilds) return ctx.sim.ventures.refuge(me, foe);
   const tribe = ctx.sim.society.tribeOf(me.realm);
   const options = [me.realm.shrine, tribe.stockpile, ...tribe.towers.filter((t) => t.built).map((t) => t.pos)];
   let best = me.realm.shrine;

@@ -34,11 +34,13 @@ export class Pack {
   mode: PackMode = 'muster';
   modeT = 0;
   essence = 0;
+  /** Coins taken from people. */
+  loot = 0;
   spawning = true;
   focus: Actor | null = null;
   nest: Hollow | null = null;
   readonly goal = new THREE.Vector3();
-  private thinkT = 0;
+  protected thinkT = 0;
   private regroupCd = 0;
   private drainNoted = false;
   private siphonTarget: ResourceNode | Tribe | null = null;
@@ -50,6 +52,11 @@ export class Pack {
 
   get alive(): boolean {
     return this.members.length > 0 || (!!this.nest && this.nest.alive);
+  }
+
+  /** People gone bad, rather than Hollow. */
+  get outlaws(): boolean {
+    return this.members.length > 0 && this.members[0].isOutlaw;
   }
 
   leader(): Hollow | null {
@@ -92,7 +99,7 @@ export class Pack {
     let strength = 0;
     for (const m of this.members) {
       c.add(m.pos);
-      strength += (m.hp / 170) * (m.kind === 'brute' ? 1.3 : 1);
+      strength += (m.hp / 170) * (m.great ? 1.3 : 1);
     }
     c.multiplyScalar(1 / this.members.length);
     const centroid = c.clone();
@@ -134,7 +141,7 @@ export class Pack {
       return;
     }
     // Rich in essence: raise a nest.
-    if (!this.nest && this.essence >= NEST_ESSENCE && this.members.length >= 3 && society.nestCount() < 3 && !society.nestIn(this.realm)) {
+    if (!this.nest && !this.outlaws && this.essence >= NEST_ESSENCE && this.members.length >= 3 && society.nestCount() < 3 && !society.nestIn(this.realm)) {
       if (this.mode !== 'nest') {
         this.goal.copy(society.nestSite(this.realm));
         set('nest');
@@ -203,7 +210,7 @@ export class Pack {
       got = t.take(r, amount);
       if (got > 0 && !this.drainNoted) {
         this.drainNoted = true;
-        ctx.sim.event('rift', `The Hollow are draining the ${owned(t.name)} stores`, '#ff4a64', this.realm);
+        ctx.sim.event('rift', this.outlaws ? `Outlaws are plundering the ${owned(t.name)} stores` : `The Hollow are draining the ${owned(t.name)} stores`, '#ff4a64', this.realm);
         ctx.sim.ping(t.stockpile, 6, null, this.realm);
       }
       if (got <= 0) this.siphonTarget = null;
@@ -222,7 +229,7 @@ export class Pack {
     this.nestT -= dt;
     if (this.nestT > 0) return;
     this.nestT = 38 + Math.random() * 14;
-    const alive = ctx.sim.hollow.filter((h) => h.alive && h.kind !== 'nest').length;
+    const alive = ctx.sim.hollow.filter((h) => h.alive && h.kind !== 'nest' && !h.realm.isWilds).length;
     if (this.members.length >= 6 || alive >= 48) return;
     const n = this.nest!;
     const a = Math.random() * Math.PI * 2;

@@ -11,7 +11,7 @@ import type { Building } from '../land/structures';
 import { walkToGate } from './travel';
 
 /** What a starving citizen will drop to go and eat. */
-const HUNGER_BREAKS: ReadonlySet<string> = new Set(['idle', 'wander', 'chat', 'watch', 'home', 'shop', 'work', 'rest', 'rebuild', 'gather', 'construct', 'haul', 'gate', 'make', 'pursue', 'heed']);
+const HUNGER_BREAKS: ReadonlySet<string> = new Set(['idle', 'wander', 'chat', 'watch', 'home', 'shop', 'work', 'rest', 'rebuild', 'gather', 'construct', 'haul', 'gate', 'make', 'pursue', 'heed', 'outing']);
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -36,7 +36,7 @@ export function thinkCitizen(me: Person, ctx: Ctx, dt: number): void {
         me.setState('shelter', 'Running for cover');
       } else if (me.state !== 'flee') me.setState('flee');
       me.target = threat;
-    } else if (me.hunger > 0.85 && !threat && HUNGER_BREAKS.has(me.state)) {
+    } else if (me.hunger > 0.85 && !threat && !me.venture && HUNGER_BREAKS.has(me.state)) {
       // (Goods on their back stay there: they carry on hauling once fed.)
       // Too hungry to keep at it: put down the work (or get up from bed) and go eat.
       const soc = ctx.sim.society;
@@ -63,6 +63,15 @@ export function thinkCitizen(me: Person, ctx: Ctx, dt: number): void {
       return;
     case 'heed':
       me.heedOn(dt);
+      return;
+    case 'outing':
+      ctx.sim.outings.act(me, dt);
+      return;
+    case 'venture':
+      ctx.sim.ventures.act(me, dt);
+      return;
+    case 'train':
+      train(me, ctx, dt);
       return;
     case 'home':
     case 'shelter': {
@@ -121,7 +130,10 @@ export function thinkCitizen(me: Person, ctx: Ctx, dt: number): void {
         // Merchants call out to passers-by.
         if (!guard && Math.random() < dt * 0.35) me.wave = 1;
       }
-      if (me.stateT > me.dwell) me.setState('idle');
+      if (me.stateT > me.dwell) {
+        ctx.sim.outings.pay(me, 3);
+        me.setState('idle');
+      }
       return;
     }
     case 'flee': {
@@ -215,6 +227,7 @@ export function thinkCitizen(me: Person, ctx: Ctx, dt: number): void {
       if (me.go(me.goal, me.walkSpeed * 1.05, dt) < 0.8 || me.stateT > 90) {
         if (c.to.realm === me.home) {
           c.to.add(c.kind, c.amount);
+          ctx.sim.outings.pay(me, 1);
           setCarry(me, ctx, null);
           me.setState('idle', `Stored ${c.amount} ${c.kind}`);
         } else {
@@ -307,6 +320,10 @@ export function thinkCitizen(me: Person, ctx: Ctx, dt: number): void {
 
 function decideCitizen(me: Person, ctx: Ctx): void {
   const r = me.realm;
+  if (me.venture) {
+    ctx.sim.ventures.consider(me);
+    return;
+  }
   // After dark the market closes and most people turn in; the gate guards keep watch.
   const night = ctx.sim.day.isNight;
   const nocturnal = me.race.nocturnal;
@@ -338,6 +355,7 @@ function decideCitizen(me: Person, ctx: Ctx): void {
         const reach = n.kind === 'stone' ? 2.1 * n.size : n.kind === 'wood' ? 1.4 : 1.5;
         me.goal.set(n.pos.x + Math.cos(a) * reach, 0, n.pos.z + Math.sin(a) * reach);
         me.goal.y = r.height(me.goal.x, me.goal.z);
+        if (r.obstacles.blocked(me.goal.x, me.goal.z, me.radius)) me.standBy(n.pos, reach);
         me.dwell = 7 + Math.random() * 4;
         me.setState('gather', `Going to gather ${n.kind}`);
         me.node = n;
@@ -378,6 +396,9 @@ function decideCitizen(me: Person, ctx: Ctx): void {
   // Fallen houses get rebuilt: builders first, then anyone whose own home fell, then
   // neighbours lending a hand (more readily once a site is already under way).
   if ((!night || nocturnal) && !me.job && tryRebuild(me, ctx, myHome)) return;
+  // Some of them mean to be fighters.
+  if ((!night || nocturnal) && takeUpArms(me, ctx)) return;
+  if (ctx.sim.ventures.consider(me)) return;
   // A mind to make something of their own.
   if (!me.job && tryMake(me, ctx, RECIPE_TRADES.has(me.title) ? 0.4 : 0.2)) return;
   // The Risen sit very still through the day, somewhere quiet, and walk at night.
@@ -393,6 +414,7 @@ function decideCitizen(me: Person, ctx: Ctx): void {
     me.setState('work');
     return;
   }
+  if (ctx.sim.outings.consider(me)) return;
   const roll = Math.random();
   if (roll >= 0.42 && roll < 0.56 && myHome && !myHome.ruined) {
     // Home (one of the buildings here, the same one each time).
@@ -447,6 +469,7 @@ function decideCitizen(me: Person, ctx: Ctx): void {
   }
   if (roll > 0.92 && r.gates.length && !me.job && me.hunger < 0.4 && ctx.sim.time > me.restlessAt) {
     const g = pick(r.gates);
+    if (Math.random() < 0.25 + me.will.is('curious') * 0.4 && ctx.sim.ventures.trek(me, g.dest)) return;
     me.planWhy = 'Visiting';
     me.gate = g;
     me.setState('gate', `Visiting ${g.dest.def.name}`);
@@ -454,6 +477,63 @@ function decideCitizen(me: Person, ctx: Ctx): void {
   }
   me.goal.copy(r.pois.length && Math.random() < 0.6 ? me.pointNear(pick(r.pois), 0, 5) : r.randomPoint(10));
   me.setState('wander');
+}
+
+/** Seconds of practice it takes to make a fighter of somebody, before talent and teaching. */
+const PRACTICE = 150;
+
+/** Go and practise, for those who are learning to fight; or make up their mind to learn. */
+function takeUpArms(me: Person, ctx: Ctx): boolean {
+  const { sim } = ctx;
+  if (me.job || me.race.model || me.realm !== me.home || me.hunger > 0.6 || me.hp < me.maxHp * 0.6) return false;
+  if (!me.drill) {
+    // The bold and the proud, mostly, and those who have fallen and mean never to be so helpless again.
+    const keen = me.will.is('bold') * 0.75 + me.will.is('proud') * 0.35 + Math.min(0.25, me.losses * 0.05) - 0.55;
+    if (Math.random() > keen * 0.16 || !sim.roomToTrain(me.home)) return false;
+    const disc = sim.schoolFor(me.home);
+    me.drill = { disc: disc.id, done: 0 };
+    me.will.remember(`Made up their mind to be a fighter, in the ${disc.name} school`, 0.5, sim.time);
+    sim.event('life', `${me.name} the ${me.title.toLowerCase()} has taken up the ways of a fighter, in the ${disc.name} school`, disc.css, me.realm);
+  } else if (Math.random() > 0.5) return false;
+  me.goal.copy(me.pointNear(me.realm.training, 4.5, 8.5));
+  me.dwell = 34 + Math.random() * 20;
+  me.setState('train', 'Going to the training ground');
+  return true;
+}
+
+function train(me: Person, ctx: Ctx, dt: number): void {
+  const d = me.drill;
+  if (!d || me.realm !== me.home) {
+    me.setState('idle');
+    return;
+  }
+  const { sim } = ctx;
+  if (me.go(me.goal, me.walkSpeed * 1.2, dt) > 0.7 && me.stateT < 40) {
+    me.activity = 'Going to the training ground';
+    me.dwell += dt;
+    return;
+  }
+  const school = sim.schoolOf(d.disc);
+  me.activity = `Learning to fight · ${Math.floor(d.done * 100)}%`;
+  me.faceToward(me.realm.training, dt, 4);
+  // A grandmaster at hand to correct them makes a difference.
+  const taught = sim.people.some((p) => p.kind === 'mentor' && p.alive && p.realm === me.realm && p.state !== 'fight');
+  d.done += (dt / PRACTICE) * (0.8 + me.will.is('bold') * 0.5) * (taught ? 1.4 : 1);
+  if (d.done >= 1 && school) {
+    const was = me.title.toLowerCase();
+    me.become(ctx, school);
+    me.earn(0, 3);
+    me.will.remember(`Became a fighter of the ${school.name} school`, 0.9, sim.time);
+    me.will.mood = 1;
+    sim.event('life', `${me.name}, once a ${was}, is now a fighter of the ${school.name} school`, me.css, me.realm);
+    ctx.fx.beam(me.pos.clone().setY(me.pos.y + 30), me.pos, me.color, 0.4, 0.9, 3);
+    sim.ping(me.center, 9, me, me.realm);
+    return;
+  }
+  if (me.stateT > me.dwell) {
+    me.stateT = 0;
+    me.setState('idle', 'Tired out from training');
+  }
 }
 
 /** Maybe go and help raise a ruin on me realm. */

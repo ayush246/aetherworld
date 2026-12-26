@@ -1,6 +1,6 @@
 # Aetherfall
 
-A living 3D world that runs itself, in the browser. Nearly three hundred people live, travel, build and fight across eleven realms, and you watch. You are an observer: you don't control anyone, and nobody is waiting for you.
+A living 3D world that runs itself, in the browser. More than three hundred people live, travel, build and fight across eleven realms, and you watch. You are an observer: you don't control anyone, and nobody is waiting for you.
 
 Built with Angular and three.js.
 
@@ -8,12 +8,15 @@ Built with Angular and three.js.
 
 - **Eleven realms, one world.** Seas, mountains, rivers and cities, joined by roads and shipping lanes, with weather and a day and night cycle.
 - **Factions.** Five powers hold two realms each. Tension grows into war, warbands march and storm realms, and wars end in truces. A captured realm rises against its new rulers sooner if they are weak, hated or let it go hungry.
-- **Fighters.** Ten disciplines, each with its own weapons and powers. Fighters use small neural networks for their tactics, and each discipline goes on learning new habits from the spars it wins and loses.
+- **Fighters.** Ten disciplines, each with its own weapons and powers. Fighters use small neural networks for their tactics, and each discipline goes on learning new habits from the spars it wins and loses. What drives them is money, fame, adventure or staying alive: there is a bounty on every enemy, spars can be fought for a stake, and winnings go on healing draughts and better arms. The hurt, hungry or recently beaten play it safe.
+- **Becoming a fighter.** Townspeople can take up training, practise with a wooden sword between their other business, and in time join a discipline for good.
+- **Ventures.** People leave the road and cross open country on their own account. They hunt for the larder, raid outlaw camps and Hollow lairs for the hoard, look for old places, or simply walk to the next realm over the hills. Not every party comes back.
 - **Minds of their own.** Everyone has a character, skills, memories, friends and rivals. They choose what they want and work out how to get it from what is at hand: cook a feast, steal a gem, teach a friend, get even, plant a garden, blow up a nest, make peace, found a fellowship.
-- **Things.** Logs, stones, food, kegs, seeds and more behave by what they are made of: they burn, float, stack, cook, grow or explode. People and you use the same ones.
+- **Places to go.** Every realm has some of these: arenas, theatres, taverns, shops, market halls, meeting halls and fairs, 36 in all. People earn coins and spend them on goods, meals and carousel rides. They keep shop, put on plays and music, give talks, and fill the seats when two fighters meet in the ring.
+- **Things.** Logs, stones, food, kegs, seeds and more behave by what they are made of: they burn, float, stack, roll, cook, grow or explode. People and you use the same ones.
 - **Wildlife.** Rabbits, deer, boar, foxes, wolves and bears graze, hunt, starve and breed, so their numbers rise and fall.
 - **Pirates.** They rob travellers, shell ports and carry the loot home to Skull Cove, while each faction's warship hunts them.
-- **The Hollow.** Creatures that pour out of rifts and have to be driven back.
+- **The Hollow and the outlaws.** The Hollow pour out of rifts in squads with their own way of fighting: swarms, hunting packs, shield walls, covens, siege bands, and now and then a tyrant with its court. Outlaws hold camps in the open country. Both sometimes march on a realm.
 - **Peoples.** Humans, elves, half-elves, dwarves, orcs, trolls, demons and the Risen, who settle, gather, build and travel by horse, flying carpet, steam wagon, swan boat and more.
 
 The world is saved as it runs. When you come back, it writes the history of what happened while you were away, up to four hours' worth.
@@ -49,38 +52,40 @@ npm start
 
 Then open <http://localhost:4300>.
 
-On Windows, `npm run app` starts the server and opens Aetherfall in a window of its own, using Edge or Chrome. Closing the window stops the server. If nothing appears, look in `%LOCALAPPDATA%\Aetherfall\app.log`.
+On Windows, `npm run desktop` makes Aetherfall a program of its own with [Electron](https://www.electronjs.org): `dist/desktop/Aetherfall-win32-x64/Aetherfall.exe`. Keep it inside the project folder: it uses the build and the save there. `F11` fills the screen. Its log is `%LOCALAPPDATA%\Aetherfall\app.log`. Make it again only after changing `desktop/` or the Electron version in `tools/desktop.mjs`.
 
-Run `npm run build` again after changing the code: `npm start` and `npm run app` both use the built version.
+Without it, `npm run app` starts the server and opens Aetherfall in a window of its own, using Edge or Chrome. Closing the window stops the server. If nothing appears, look in `%LOCALAPPDATA%\Aetherfall\app.log`.
+
+Run `npm run build` again after changing the code: `npm start`, `npm run app` and `Aetherfall.exe` all use the built version.
 
 ## Controls
 
 By default a director moves the camera to wherever something is happening. Take over at any time.
 
-| Key             | Action                       |
-| --------------- | ---------------------------- |
-| `Esc`           | Back to the director         |
-| `W` `A` `S` `D` | Fly the free camera          |
-| `Q` / `E`       | Fly down / up                |
-| `Shift`         | Fly faster                   |
-| Click a person  | Follow them                  |
-| `F`             | Follow the next fighter      |
-| `←` / `→`       | Previous / next person here  |
-| `P`             | Choose who to follow         |
-| `C`             | See what people have made    |
-| `O`             | Factions, ships and wildlife |
-| `B`             | Sandbox: put things in       |
-| `T`             | Statistics                   |
-| `G`             | HUD options                  |
-| `H`             | Hide or show the HUD         |
-| `1` – `0`       | Fly to a realm               |
-| `V`             | Next city, lake or mountain  |
-| `Space`         | Pause time                   |
-| `+` / `−`       | Time speed                   |
-| `M`             | Mute                         |
-| `?`             | List of keys                 |
+| Key             | Action                               |
+| --------------- | ------------------------------------ |
+| `Esc`           | Back to the director                 |
+| `W` `A` `S` `D` | Fly the free camera                  |
+| `Q` / `E`       | Fly down / up                        |
+| `Shift`         | Fly faster                           |
+| Click a person  | Follow them                          |
+| `F`             | Follow the next fighter              |
+| `←` / `→`       | Previous / next person here          |
+| `P`             | Choose who to follow                 |
+| `C`             | See what people have made            |
+| `O`             | Factions, ships, places and wildlife |
+| `B`             | Sandbox: put things in               |
+| `T`             | Statistics                           |
+| `G`             | HUD options                          |
+| `H`             | Hide or show the HUD                 |
+| `1` – `0`       | Fly to a realm                       |
+| `V`             | Next city, lake or mountain          |
+| `Space`         | Pause time                           |
+| `+` / `−`       | Time speed                           |
+| `M`             | Mute                                 |
+| `?`             | List of keys                         |
 
-Click a realm or a ship on the map, bottom left, to fly there. HUD options choose what is on screen, how big and how dark it is, and which news the chronicle shows.
+Click a realm, ship, lair (triangle, red while it is held) or party abroad (small circle) on the map, bottom left, to go there. The Ventures tab of Powers (`O`) lists who is out, what drives them and what lurks where. The Places tab shows what is on at each venue; click one to visit it. HUD options choose what is on screen, how big and how dark it is, and which news the chronicle shows.
 
 ## Statistics
 
@@ -102,7 +107,7 @@ With [Ollama](https://ollama.com) and a small model on the same computer, people
 ollama pull qwen3.5:4b
 ```
 
-One short thought is asked for about every 16 seconds, first for whoever you are following. It runs on two processor threads and leaves the graphics card alone. The model only picks among things that person could do anyway; the world never waits for it. Nothing leaves your computer. Turn it off under HUD options (`G`), Minds. Without Ollama everything else works the same.
+People think while the world is paused or you are reading the statistics: one short thought at a time, first for whoever you are following. A model at work nearly halves the frame rate, so it stops the moment you are watching again. It leaves the graphics card alone. The model only picks among things that person could do anyway; the world never waits for it. Nothing leaves your computer. Turn it off under HUD options (`G`), Minds. Without Ollama everything else works the same.
 
 ## Your save
 
@@ -122,19 +127,19 @@ The universe is stored in `data/universe.json`, which Git ignores. Copy that fil
 
 ## Development
 
-| Command               | What it does                                                       |
-| --------------------- | ------------------------------------------------------------------ |
-| `npm run dev`         | Development server on port 4200, reloading on changes              |
-| `npm test`            | Unit tests (Vitest)                                                |
-| `npm run lint`        | ESLint, with type-aware TypeScript and Angular rules               |
-| `npm run check`       | Lint, types and unit tests in one go                               |
-| `npm run balance`     | Runs a throwaway universe and reports how each discipline performs |
-| `npm run duels`       | Stages one-on-one fights and prints a win matrix                   |
-| `npm run train`       | Trains the fighters' networks and writes `public/brains.json`      |
+| Command                                                               | What it does                                                                                    |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `npm run dev`                                                         | Development server on port 4200, reloading on changes                                           |
+| `npm test`                                                            | Unit tests (Vitest)                                                                             |
+| `npm run lint`                                                        | ESLint, with type-aware TypeScript and Angular rules                                            |
+| `npm run check`                                                       | Lint, types and unit tests in one go                                                            |
+| `npm run balance`                                                     | Runs a throwaway universe and reports how each discipline performs                              |
+| `npm run duels`                                                       | Stages one-on-one fights and prints a win matrix                                                |
+| `npm run train`                                                       | Trains the fighters' networks and writes `public/brains.json`                                   |
 | `npm run train -- --live 5000 --eval 60 --against public/brains.json` | Checks whether learning from fights helps: lives through that many spars quickly, then compares |
-| `npm run soak`        | Runs a throwaway universe for hours, looking for leaks and errors  |
-| `npm run soak -- --save --unseen --sim-hours 7` | Runs **your own** universe for that long without drawing it; back up `data/universe.json` first |
-| `npm run models:pack` | Compresses the 3D models                                           |
+| `npm run soak`                                                        | Runs a throwaway universe for hours, looking for leaks and errors                               |
+| `npm run soak -- --save --unseen --sim-hours 7`                       | Runs **your own** universe for that long without drawing it; back up `data/universe.json` first |
+| `npm run models:pack`                                                 | Compresses the 3D models                                                                        |
 
 `balance`, `duels`, `train` and `soak` drive a headless Edge or Chrome against a server that is already running. Pass its address, for example `npm run balance -- --url http://localhost:4300`. Training and soak runs load the processor and graphics card heavily for a long time.
 
@@ -153,27 +158,44 @@ The universe is stored in `data/universe.json`, which Git ignores. Copy that fil
 
 In the engine, start with `world.ts` (setup and main loop) and `sim.ts` (realms, people, time and events). `ctx.ts` lists what every part can reach. The rest is in folders:
 
-| Folder     | Contents                                                                         | Start with               |
-| ---------- | -------------------------------------------------------------------------------- | ------------------------ |
-| `people/`  | Bodies and races, daily life by role, fighting, travel, learned tactics          | `people.ts`              |
-| `will/`    | What people want, how they plan it, what they do about it, and their thoughts    | `will.ts`, `deeds.ts`    |
-| `society/` | Tribes and their stores, works, warbands, factions and wars                      | `society.ts`             |
-| `hollow/`  | The enemy: rifts, packs and nests                                                | `hollow.ts`, `rifts.ts`  |
-| `powers/`  | Abilities of each discipline, projectiles, summoned creatures                    | `powers.ts`              |
-| `things/`  | Loose things and what they are made of                                           | `matter.ts`, `things.ts` |
-| `land/`    | Realms, the land between them, buildings, plants, water, finding a way           | `realm.ts`, `land.ts`    |
-| `nature/`  | Animals and the food web, birds, day and night, weather                          | `ecology.ts`             |
-| `ships/`   | Pirates, skyships and the sea chart                                              | `pirates.ts`             |
-| `drawing/` | Shaders, textures, models, particles and effects                                 | `post.ts`, `effects.ts`  |
-| `sound/`   | Sound effects and music                                                          | `audio.ts`               |
+| Folder     | Contents                                                                       | Start with                 |
+| ---------- | ------------------------------------------------------------------------------ | -------------------------- |
+| `people/`  | Bodies and races, daily life by role, fighting, travel, learned tactics        | `people.ts`                |
+| `will/`    | What people want, how they plan it, what they do about it, and their thoughts  | `will.ts`, `deeds.ts`      |
+| `society/` | Tribes and their stores, works, outings, ventures, warbands, factions and wars | `society.ts`, `ventures.ts` |
+| `hollow/`  | The enemy: squads, rifts, nests, lairs and outlaws                             | `hollow.ts`, `squads.ts`   |
+| `powers/`  | Abilities of each discipline, projectiles, summoned creatures                  | `powers.ts`                |
+| `things/`  | Loose things, what they are made of and how they move                          | `matter.ts`, `things.ts`   |
+| `land/`    | Realms, the land between them, buildings, venues, plants, water, finding a way | `realm.ts`, `land.ts`      |
+| `nature/`  | Animals and the food web, birds, day and night, weather                        | `ecology.ts`               |
+| `ships/`   | Pirates, skyships and the sea chart                                            | `pirates.ts`               |
+| `drawing/` | Shaders, textures, models, particles and effects                               | `post.ts`, `effects.ts`    |
+| `sound/`   | Sound effects and music                                                        | `audio.ts`                 |
 
 A `Person` is a body and its abilities. What they do with their time acts on them from outside, in plain functions: `citizen.ts` and `wielder.ts` by role, `combat.ts` in a fight, `deeds.ts` for what they want for themselves.
+
+**Solid ground.** `land/ground.ts` describes the drawn ground, and everything that stands or walks asks the realm for its height (`footing()` includes steps and floors), so nothing floats or sinks. `land/venue-plan.ts` picks level, empty plots before anything else is placed, and `land/venues.ts` builds on them.
+
+**What is in the way.** Builders register the bulk of what they put up in the realm's `obstacles`. Once a realm is finished, `Realm.firm()` reads the rest straight from the models (`land/footprints.ts`), so new scenery becomes solid by itself; doors, seats and counters stay open. Walkers plan a route when something stands between them and their goal (`land/pathfind.ts`).
+
+**Open country.** The land between the realms is one more `Realm` (`land/wilds.ts`), so walking and fighting work there as anywhere. It has no tribe, though, so check `realm.isWilds` before asking for one. `land/trails.ts` finds the way across it.
+
+**Physics.** Loose things within 120 m of the camera are rigid bodies in [Rapier](https://rapier.rs) (`things/bodies.ts`): they stack, roll, collide and get pushed by people. Farther away they follow simpler rules. Broken buildings use Rapier too (`drawing/debris.ts`).
+
+**Few draws.** `drawing/flock.ts` gathers everything that shares a kind of surface into a handful of multi-draws each frame, culling each thing on its own. It is automatic: add ordinary meshes to the scene. Without `WEBGL_multi_draw` each mesh is drawn by itself.
+
+**A steady pace.** `drawing/pace.ts` draws the world a step smaller (down to 60% of the window's width and height) when the graphics card can't keep 80 frames a second, and larger again when it can. The HUD stays sharp. The sun's shadows are drawn every other frame.
+
+**Townsfolk.** The people in the towns between the realms use the same bodies as everyone else, but their poses come from a texture (`people/crowd.ts`), so a whole trade is one draw. `people/townwear.ts` dresses them and `land/townsfolk.ts` walks them.
+
+**One look.** Models come from several places (shapes in code, Blender, KayKit, photographed textures), and `drawing/look.ts` gives them all one hand-painted finish by extending three.js's standard material. New things get it without asking. `ownSurface(mat)` keeps a material's own detail and `ownLook(mat)` opts out. KayKit people are re-proportioned as they load (`people/proportions.ts`), and `remade()` in `drawing/props.ts` rebuilds KayKit towers and goods from materials that suit where they stand.
 
 ## Credits
 
 - Characters and props: [KayKit](https://www.kaylousberg.com) packs by Kay Lousberg (CC0 1.0). The race models are modified from the Adventurers pack.
 - Terrain textures: [Poly Haven](https://polyhaven.com) (CC0 1.0)
 - Animals (`tools/blender/animals.py`) and the leaf sheet (`tools/blender/leaves.py`): made for this project with [Blender](https://www.blender.org)
+- Physics: [Rapier](https://rapier.rs) (Apache 2.0)
 - Fonts: Roboto (SIL OFL 1.1) and Material Symbols (Apache 2.0), both by Google
 
 Full details are in the `LICENSE.txt` files beside the assets.

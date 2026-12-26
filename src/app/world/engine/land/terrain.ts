@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import type { Theme } from './realm';
 import { WET_COLOR, WET_ROUGHNESS, wetness } from '../drawing/surfaces';
+import { ownLook } from '../drawing/look';
 import { textureLayer } from '../drawing/textures';
 
 interface Look {
@@ -85,12 +86,12 @@ export function texturedGround(mat: THREE.MeshStandardMaterial, theme: Theme, ex
         vec3 groundAt(sampler2D t, vec2 xz) {
           vec2 a = xz * uTiles.x;
           vec2 b = mat2(0.8, -0.6, 0.6, 0.8) * xz * uTiles.x * 0.31 + 0.37;
-          return mix(texture2D(t, a).rgb, texture2D(t, b).rgb, 0.4);
+          return mix(texture2D(t, a, 1.0).rgb, texture2D(t, b, 1.0).rgb, 0.4);
         }
         // Rock projected from the three axes, weighted by which way the surface faces.
         vec3 rockAt(sampler2D t, vec3 p) {
           vec3 s = p * uTiles.y;
-          return texture2D(t, s.zy).rgb * tBlend.x + texture2D(t, s.xz).rgb * tBlend.y + texture2D(t, s.xy).rgb * tBlend.z;
+          return texture2D(t, s.zy, 1.0).rgb * tBlend.x + texture2D(t, s.xz, 1.0).rgb * tBlend.y + texture2D(t, s.xy, 1.0).rgb * tBlend.z;
         }`,
       )
       .replace(
@@ -140,5 +141,6 @@ export function texturedGround(mat: THREE.MeshStandardMaterial, theme: Theme, ex
     extra(s);
   };
   mat.customProgramCacheKey = () => key;
+  ownLook(mat);
   return true;
 }

@@ -18,6 +18,8 @@ export const EVENT_KINDS: Record<EventKind, { icon: string; label: string }> = {
   pirate: { icon: 'sailing', label: 'Pirates' },
   wild: { icon: 'pets', label: 'Wildlife' },
   deed: { icon: 'emoji_people', label: 'Deeds' },
+  show: { icon: 'theater_comedy', label: 'Shows' },
+  venture: { icon: 'hiking', label: 'Ventures' },
 };
 
 /**

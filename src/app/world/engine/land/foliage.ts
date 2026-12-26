@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { ktx2 } from '../drawing/ktx2';
+import { ownLook, ownSurface } from '../drawing/look';
 import { wind } from '../nature/wind';
 import { seeded } from '../maths';
 
@@ -129,12 +130,44 @@ const MAKE = {
   bush: () => clouds([[0, 0.55, 0, 0.72], [0.45, 0.42, 0.2, 0.5], [-0.42, 0.45, -0.22, 0.52]], 84, 0.52, CELL.small, 11, 0.9),
 };
 
+/**
+ * Every `keep`th card of a crown, larger to make up for the rest. Leaves overlap many times over, and a
+ * shadow only shows whether there is one: all of them cost more than everything else in the wood together.
+ */
+function thinned(g: THREE.BufferGeometry, keep: number): THREE.BufferGeometry {
+  const out = new THREE.BufferGeometry();
+  const cards = Math.floor(g.attributes['position'].count / 4 / keep);
+  const grow = Math.sqrt(keep) * 0.92;
+  const idx: number[] = [];
+  for (const name of ['position', 'normal', 'uv']) {
+    const from = g.attributes[name];
+    const n = from.itemSize;
+    const to = new Float32Array(cards * 4 * n);
+    for (let c = 0; c < cards; c++) {
+      for (let k = 0; k < n; k++) {
+        const four = [0, 1, 2, 3].map((v) => from.getComponent(c * keep * 4 + v, k));
+        const mid = (four[0] + four[1] + four[2] + four[3]) / 4;
+        four.forEach((x, v) => (to[(c * 4 + v) * n + k] = name === 'position' ? mid + (x - mid) * grow : x));
+      }
+    }
+    out.setAttribute(name, new THREE.BufferAttribute(to, n));
+  }
+  for (let c = 0; c < cards; c++) for (let i = 0; i < 6; i++) idx.push(g.index!.getX(c * keep * 6 + i) - c * keep * 4 + c * 4);
+  out.setIndex(idx);
+  out.userData['shared'] = true;
+  return out;
+}
+
 const made = new Map<string, THREE.BufferGeometry>();
 /** Leaves for a kind of tree, or null without the sheet: use a plain shape then. */
 export function crown(kind: keyof typeof MAKE): THREE.BufferGeometry | null {
   if (!sheet) return null;
   let g = made.get(kind);
-  if (!g) made.set(kind, (g = MAKE[kind]()));
+  if (!g) {
+    made.set(kind, (g = MAKE[kind]()));
+    // What casts its shadow (flock.ts).
+    g.userData['shade'] = thinned(g, 3);
+  }
   return g;
 }
 
@@ -144,7 +177,6 @@ const evenly = (fragment: string) =>
 
 const SWAY = /* glsl */ `
   uniform float uWindTime, uWind;
-  uniform vec3 uSway;
   vec3 sway(vec3 p, vec2 at) {
     float h = clamp((p.y - uSway.x) / uSway.y, 0.0, 1.0);
     float bend = h * h * uSway.z * (0.35 + uWind * 1.4);
@@ -156,6 +188,44 @@ const SWAY = /* glsl */ `
     return p;
   }`;
 
+/** What was given to `leafMaterial`, for drawing many crowns at once (flock.ts). */
+export interface Leaves {
+  /** Bends from this height, over so many metres, by up to so much. */
+  sway: THREE.Vector3;
+  compile: THREE.Material['onBeforeCompile'];
+}
+
+const leafy = new WeakMap<THREE.Material, Leaves>();
+
+export function leavesOf(mat: THREE.Material): Leaves | null {
+  const l = leafy.get(mat);
+  return l?.compile === mat.onBeforeCompile ? l : null;
+}
+
+/** What every crown shares: the sheet of leaves and the wind. */
+export const leafUniforms = () => ({ map: { value: sheet }, emissiveMap: { value: sheet }, uWindTime: wind.time, uWind: wind.strength });
+
+/** The shader of leaves. `root` is where the tree stands, `sway` how it bends: GLSL for either, once `begin_vertex` is reached. */
+export function leafShader(s: { vertexShader: string; fragmentShader: string }, declare: string, root: string): void {
+  s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${declare}\n${SWAY}`).replace(
+    '#include <begin_vertex>',
+    `vec2 root = vec2(0.0);
+    ${root}
+    vec3 transformed = sway(position, root);
+    float flutter = uWindTime * 4.6 + dot(position, vec3(2.1, 3.3, 1.7)) + root.x;
+    transformed += normal * sin(flutter) * uSway.z * 0.09 * (0.3 + uWind);`,
+  );
+  s.fragmentShader = evenly(s.fragmentShader).replace(
+    '#include <alphatest_fragment>',
+    `{
+      // Seen from afar leaves blur into half-clear nothing: fill them out, so trees keep their shape.
+      vec2 dx = dFdx(vMapUv) * 1024.0, dy = dFdy(vMapUv) * 1024.0;
+      diffuseColor.a *= 1.0 + 0.3 * max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+    }
+    #include <alphatest_fragment>`,
+  );
+}
+
 /**
  * The material of a crown: `color` tints the grey leaves. They bend from height `base` over
  * `height` metres by up to `amount`, and every spray flutters by itself.
@@ -164,30 +234,16 @@ export function leafMaterial(like: THREE.MeshStandardMaterialParameters, base: n
   const m = new THREE.MeshStandardMaterial({ ...like, map: sheet, alphaTest: 0.42, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
   if (like.emissive) m.emissiveMap = sheet;
   const uniforms = { uWindTime: wind.time, uWind: wind.strength, uSway: { value: new THREE.Vector3(base, height, amount) } };
-  m.onBeforeCompile = (s) => {
+  const compile: THREE.Material['onBeforeCompile'] = (s) => {
     Object.assign(s.uniforms, uniforms);
-    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${SWAY}`).replace(
-      '#include <begin_vertex>',
-      `vec2 root = vec2(0.0);
-      #ifdef USE_INSTANCING
-        root = instanceMatrix[3].xz;
-      #endif
-      vec3 transformed = sway(position, root);
-      float flutter = uWindTime * 4.6 + dot(position, vec3(2.1, 3.3, 1.7)) + root.x;
-      transformed += normal * sin(flutter) * uSway.z * 0.09 * (0.3 + uWind);`,
-    );
-    s.fragmentShader = evenly(s.fragmentShader).replace(
-      '#include <alphatest_fragment>',
-      `{
-        // Seen from afar leaves blur into half-clear nothing: fill them out, so trees keep their shape.
-        vec2 dx = dFdx(vMapUv) * 1024.0, dy = dFdy(vMapUv) * 1024.0;
-        diffuseColor.a *= 1.0 + 0.3 * max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
-      }
-      #include <alphatest_fragment>`,
-    );
+    leafShader(s, 'uniform vec3 uSway;', `#ifdef USE_INSTANCING
+      root = instanceMatrix[3].xz;
+    #endif`);
   };
+  m.onBeforeCompile = compile;
+  leafy.set(m, { sway: uniforms.uSway.value, compile });
   m.customProgramCacheKey = () => 'leaves';
-  return m;
+  return ownSurface(m);
 }
 
 // ------------------------------------------------------------------ grass
@@ -241,7 +297,7 @@ function grassMaterial(far: number): THREE.MeshStandardMaterial {
   const uniforms = { uWindTime: wind.time, uWind: wind.strength, uSway: { value: new THREE.Vector3(0, 1, 0.2) }, uFar: { value: far } };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
-    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${SWAY}\nuniform float uFar;`).replace(
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform vec3 uSway;\n${SWAY}\nuniform float uFar;`).replace(
       '#include <begin_vertex>',
       `vec2 root = instanceMatrix[3].xz;
       vec3 transformed = sway(position, root * 3.0);
@@ -251,7 +307,7 @@ function grassMaterial(far: number): THREE.MeshStandardMaterial {
   };
   m.userData['blades'] = true;
   m.customProgramCacheKey = () => 'grass';
-  return m;
+  return ownLook(m);
 }
 
 const _m = new THREE.Matrix4();

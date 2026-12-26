@@ -4,7 +4,8 @@
  */
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
-import type { Hollow, HollowKind } from './hollow';
+import type { Hollow } from './hollow';
+import { chooseSquad, type HollowKind, muster } from './squads';
 import type { Pack } from './packs';
 import type { Person } from '../people/people';
 import type { Realm } from '../land/realm';
@@ -91,12 +92,10 @@ export class Rifts {
     const pos = realm.randomPoint(realm === this.sim.nexus ? 50 : 22);
     if (realm === this.sim.nexus && realm.distToCenter(pos) < 20) pos.add(new THREE.Vector3(25, 0, 0));
     pos.y = realm.height(pos.x, pos.z);
-    const big = this.opened > 1 && Math.random() < 0.55;
-    const toSpawn: HollowKind[] = [];
-    const n = 7 + Math.floor(Math.random() * 5) + Math.min(7, Math.floor(this.opened / 2));
-    for (let i = 0; i < n; i++) toSpawn.push(Math.random() < 0.45 ? 'wisp' : 'sentinel');
-    if (big) toSpawn.splice(2, 0, 'brute');
-    if (big && Math.random() < 0.3) toSpawn.push('brute');
+    // They come as squads, each with its own way of fighting (squads.ts), and in greater strength as time goes on.
+    const kind = chooseSquad(this.opened);
+    const toSpawn = muster(kind, 10 + Math.random() * 7 + Math.min(11, this.opened * 0.75));
+    const big = toSpawn.some((k) => k === 'brute' || k === 'tyrant');
 
     const mat = riftMat();
     const group = new THREE.Group();
@@ -108,7 +107,7 @@ export class Rifts {
     group.add(ring);
     group.position.copy(pos);
     ctx.scene.add(group);
-    const log: RiftLog = { realm: realm.def.id, opened: this.sim.time, cleared: null, spawned: toSpawn.length, brutes: toSpawn.filter((k) => k === 'brute').length };
+    const log: RiftLog = { realm: realm.def.id, opened: this.sim.time, cleared: null, spawned: toSpawn.length, brutes: toSpawn.filter((k) => k === 'brute' || k === 'tyrant').length };
     this.sim.stats.rifts.push(log);
     const pack = this.sim.society.newPack(realm, pos);
     const rift: Rift = { realm, pos, t: 0, toSpawn, spawnT: 2, spawned: [], group, mat, closing: 0, announcedSafe: false, log, pack };
@@ -117,13 +116,13 @@ export class Rifts {
     // another one closes is still announced and logged when it is cleared.
     this.history.push(rift);
     this.opened++;
-    this.sim.event('rift', `A rift tore open in ${realm.def.name}${big ? ' — something large stirs' : ''}`, '#ff4a64', realm);
+    this.sim.event('rift', `A rift tore open in ${realm.def.name}: ${kind.name} came through`, '#ff4a64', realm);
     this.sim.ping(pos.clone().setY(pos.y + 4), 12, null, realm);
     ctx.sfx.play('dark', pos, 0.8);
 
     // Call for help if the defence is thin. Most rifts are closed within a minute, so only those
     // near enough to arrive in time are any use, nearest and fittest first.
-    const fit = (p: Person) => p.kind === 'wielder' && p.alive && !p.inTransit && !p.band && p.hp > p.maxHp * 0.6 && p.hunger < 0.8;
+    const fit = (p: Person) => p.kind === 'wielder' && p.alive && !p.inTransit && !p.band && !p.venture && p.hp > p.maxHp * 0.6 && p.hunger < 0.8;
     const wanted = (big ? 6 : 4) - this.sim.people.filter((p) => p.isWielder && p.alive && p.realm === realm && !p.inTransit).length;
     if (wanted > 0) {
       const helpers = this.sim.people
@@ -140,7 +139,7 @@ export class Rifts {
   update(ctx: Ctx, dt: number): void {
     // The dark is when the Hollow come through.
     this.timer -= dt * (this.sim.day.isNight ? 1.7 : 1);
-    const alive = this.sim.hollow.filter((h) => h.alive && h.kind !== 'nest').length;
+    const alive = this.sim.hollow.filter((h) => h.alive && h.kind !== 'nest' && !h.realm.isWilds).length;
     if (this.timer <= 0) {
       this.timer = 22 + Math.random() * 18;
       if (alive < 48 && this.list.length < 4) this.open(ctx);
@@ -180,7 +179,7 @@ export class Rifts {
           const h = this.sim.spawnHollow(kind, r.realm, p, r.pack);
           r.spawned.push(h);
           r.pack.spawning = r.toSpawn.length > 0;
-          if (kind === 'brute') this.sim.ping(p, 6, h, r.realm);
+          if (h.great) this.sim.ping(p, 6, h, r.realm);
         }
       } else if (r.t > 4 && r.closing === 0) {
         r.closing = 0.001;

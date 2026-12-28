@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import type { Rig } from './character';
 import { nativeFaction } from '../society/factions';
 import { fitTo } from './proportions';
+import { wings } from './wings';
 import { painted, shape, shining, type Sculpt, type V3 } from '../drawing/shape';
 
 /** The Nexus dresses in its own neutral colours. */
@@ -199,7 +200,7 @@ export function dressFighter(r: Rig, discipline: string, realm: string, master: 
  * The townsfolk models have big heads: about the head joint the skull is centred near y 0.42 and
  * is 0.46 in radius. Those that already wear a hat, hood or helmet keep it.
  */
-const BARE = new Set(['elf_mage', 'elf_rogue', 'halfelf_knight', 'halfelf_rogue', 'dwarf_knight', 'orc_barbarian', 'orc_knight', 'troll_barbarian']);
+const BARE = new Set(['elf_mage', 'elf_rogue', 'halfelf_knight', 'halfelf_rogue', 'dwarf_knight', 'orc_barbarian', 'orc_knight', 'troll_barbarian', 'deepfolk_barbarian', 'deepfolk_rogue']);
 
 type Wear = (s: Sculpt, l: Livery) => void;
 export const CAPS: Record<string, Wear> = {
@@ -224,7 +225,7 @@ export const CAPS: Record<string, Wear> = {
   miner: (s) => s.add(new THREE.SphereGeometry(0.5, 16, 9, 0, Math.PI * 2, 0, Math.PI * 0.5), 0xb8862a, [0, 0.54, 0], [0, 0, 0], [1.08, 1.4, 1.08]).add(new THREE.CylinderGeometry(0.62, 0.62, 0.05, 18), 0xb8862a, [0, 0.56, 0.05]).rod(0.13, 0.13, 0.13, 0x3a3e46, [0, 0.8, 0.5], [Math.PI / 2, 0, 0], 10),
   bandana: (s, l) => s.add(new THREE.SphereGeometry(0.49, 16, 9, 0, Math.PI * 2, 0, Math.PI * 0.45), l.color, [0, 0.5, 0], [-0.18, 0, 0], [1.16, 1.55, 1.16]).cloth(0.2, 0.5, 0.08, l.color, [0.1, 0.62, -0.46], [0.35, 0, 0.15]).cloth(0.18, 0.42, 0.08, l.color, [-0.08, 0.62, -0.46], [0.3, 0, -0.2]),
 };
-const CAP_FOR: Record<string, string[]> = { elf: ['circlet', 'flowers', 'feather'], halfelf: ['feather', 'circlet', 'bandana'], dwarf: ['miner', 'horned'], orc: ['horned', 'bandana'], troll: ['bandana', 'flowers'] };
+const CAP_FOR: Record<string, string[]> = { elf: ['circlet', 'flowers', 'feather'], halfelf: ['feather', 'circlet', 'bandana'], dwarf: ['miner', 'horned'], orc: ['horned', 'bandana'], troll: ['bandana', 'flowers'], deepfolk: ['miner', 'bandana'] };
 
 /** Worn on the chest joint: shoulders are near y 0.18, about 0.36 out; the back is at z -0.3. */
 export const COATS: Record<string, Wear> = {
@@ -276,7 +277,11 @@ export function dressCitizen(root: THREE.Object3D, body: string, race: string, t
   }
   if (chest) {
     const wild = (race === 'orc' || race === 'troll') && id % 2 === 0;
-    const coat = wild ? 'pelt' : COAT_FOR[trade] ?? (id % 2 ? 'cloak' : 'scarf');
+    // Nothing is worn over wings.
+    const flies = race === 'skyfolk';
+    const usual = COAT_FOR[trade] ?? (id % 2 ? 'cloak' : 'scarf');
+    const coat = wild ? 'pelt' : flies && (usual === 'cloak' || usual === 'pack') ? 'scarf' : usual;
+    if (flies) wear(chest, wings(0.05, -0.36, 1.05));
     wear(chest, painted(shape(`coat-${coat}-${l.id}`, (s) => COATS[coat](s, l))));
     if (trade === 'Pilgrim' || trade === 'Glitch Hunter' || trade === 'Signal Monk') {
       const at: V3 = [0.46, -0.42, 0.12];

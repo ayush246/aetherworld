@@ -34,7 +34,7 @@ export class Hand {
     let near = 0;
     for (let d = 1; d < REACH; d += 0.6 + d * 0.012) {
       p.copy(origin).addScaledVector(direction, d);
-      if (p.y > sim.heightAt(p.x, p.z)) {
+      if (p.y > sim.heightAt(p.x, p.z, p.y)) {
         near = d;
         continue;
       }
@@ -42,10 +42,10 @@ export class Hand {
       for (let i = 0; i < 10; i++) {
         const mid = (near + far) / 2;
         p.copy(origin).addScaledVector(direction, mid);
-        if (p.y > sim.heightAt(p.x, p.z)) near = mid;
+        if (p.y > sim.heightAt(p.x, p.z, p.y)) near = mid;
         else far = mid;
       }
-      return p.setY(sim.heightAt(p.x, p.z));
+      return p.setY(sim.heightAt(p.x, p.z, p.y));
     }
     return null;
   }

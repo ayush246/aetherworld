@@ -9,7 +9,8 @@ import { crown, leafMaterial } from '../land/foliage';
 import { seeded } from '../maths';
 import { model } from '../drawing/models';
 import { prop, type PropPart } from '../drawing/props';
-import type { Realm } from '../land/realm';
+import { PAINT_INSTANCED, shape, type Sculpt, type V3 } from '../drawing/shape';
+import type { Place, Realm } from '../land/realm';
 import { surfaced } from '../drawing/surfaces';
 
 
@@ -30,6 +31,9 @@ const NODES: Record<string, [number, number, number, number]> = {
   circuit: [5, 3, 4, 9],
   shatter: [4, 3, 11, 5],
   wild: [12, 12, 3, 3],
+  abyss: [11, 4, 6, 8],
+  aerie: [10, 6, 5, 8],
+  under: [8, 4, 10, 9],
 };
 const NODE_MAX: Record<Res, number> = { food: 12, wood: 14, stone: 18, aether: 10 };
 /** Units regrown per second (a picked-clean bush is back in about six minutes). */
@@ -130,6 +134,46 @@ function boulder(seed: number): THREE.BufferGeometry {
   return g;
 }
 
+/** What people cut for timber where no trees grow, at the scale of a tree 1.1 tall: whole, and what is left of it. */
+const NATIVE: Partial<Record<Place, (s: Sculpt, kind: number, cut: boolean) => void>> = {
+  // Horny corals: a tall whip and a broad fan of branches.
+  sea: (s, kind, cut) => {
+    const color = kind ? 0x9a4a7a : 0xc87a48;
+    s.rod(0.05, 0.085, 0.2, color, [0, 0.08, 0], undefined, 8).ball(0.1, 0x6a5a58, [0, 0, 0], [1.3, 0.5, 1.3], 1, 8);
+    if (cut) return;
+    const n = kind ? 9 : 6;
+    for (let k = 0; k < n; k++) {
+      const a = k * 2.4;
+      const lean = kind ? 0.42 : 0.17;
+      const h = (kind ? 0.72 : 1.08) - (k % 3) * 0.13;
+      const to: V3 = [Math.cos(a) * lean, h, Math.sin(a) * lean];
+      s.tube([[0, 0.14, 0], [to[0] * 0.55, h * 0.42, to[2] * 0.55], to], 0.032, color, 5).ball(0.045, kind ? 0xf0a8d0 : 0xffd098, to, 1, 1.15, 6);
+      for (let j = 0; j < 3; j++) {
+        const b = a + j * 2.1;
+        const at: V3 = [to[0] * (0.6 + j * 0.13), h * (0.5 + j * 0.15), to[2] * (0.6 + j * 0.13)];
+        s.tube([at, [at[0] + Math.cos(b) * 0.09, at[1] + 0.07, at[2] + Math.sin(b) * 0.09], [at[0] + Math.cos(b) * 0.12, at[1] + 0.17, at[2] + Math.sin(b) * 0.12]], 0.018, kind ? 0xc06a9a : 0xe09a60, 4);
+      }
+    }
+  },
+  // Mushrooms with stalks as hard as wood.
+  cave: (s, kind, cut) => {
+    const cap = kind ? 0x9a5a3a : 0x5a5a9a;
+    s.rod(0.075, 0.12, 0.2, 0xc8b8a4, [0, 0.08, 0], undefined, 9);
+    if (cut) return;
+    s.tube([[0, 0, 0], [0.02, 0.3, 0.01], [-0.02, 0.62, 0], [0, 0.86, 0]], 0.07, 0xd4c6b4, 8).ring(0.1, 0.022, 0xe4d8c8, [0, 0.6, 0], [Math.PI / 2, 0, 0], 1, 12);
+    s.add(new THREE.SphereGeometry(kind ? 0.42 : 0.3, 16, 7, 0, Math.PI * 2, 0, Math.PI / 2), cap, [0, 0.8, 0], [0, 0, 0], [1, kind ? 0.55 : 1.1, 1]);
+    s.add(new THREE.ConeGeometry(kind ? 0.41 : 0.29, 0.06, 16, 1, true), 0xa8e8d0, [0, 0.83, 0]);
+    for (let k = 0; k < 8; k++) {
+      const e = 0.3 + (k % 4) * 0.27;
+      const r = kind ? 0.42 : 0.3;
+      s.ball(0.035, 0xe8f0d8, [Math.cos(k * 2.4) * Math.sin(e) * r, 0.8 + Math.cos(e) * r * (kind ? 0.55 : 1.1), Math.sin(k * 2.4) * Math.sin(e) * r], [1, 0.5, 1], 1, 6);
+    }
+    s.tube([[0.09, 0, 0.05], [0.17, 0.2, 0.08], [0.18, 0.36, 0.09]], 0.03, 0xd4c6b4, 6).ball(0.1, cap, [0.18, 0.37, 0.09], [1, 0.6, 1], 1, 8);
+  },
+};
+/** Leaves and berries of the bushes in those places. */
+const BUSHES: Partial<Record<Place, [leaf: number, berry: number]>> = { sea: [0x2a8a78, 0xffe8c8], cave: [0x3a6a8a, 0x8affd8] };
+
 /** The trees and rocks people gather from, at the scale of the props they replace (a tree is about 1.1 tall). */
 function gathered(realm: Realm): Record<string, PropPart[]> {
   const green = realm.groundColor();
@@ -146,6 +190,15 @@ function gathered(realm: Realm): Record<string, PropPart[]> {
     };
     return [{ geo: small(trunk), mat: bark }, { geo: small(top), mat: leafMaterial({ color: new THREE.Color(color).lerp(green, 0.2) }, 0.3, 0.8, 0.04) }];
   };
+  const native = NATIVE[realm.def.place ?? 'sky'];
+  if (native) {
+    const of = (name: string, make: (s: Sculpt) => void) => [{ geo: shape(`node:${realm.def.place}:${name}`, make), mat: PAINT_INSTANCED }];
+    return {
+      treeA: of('a', (s) => native(s, 0, false)), treeB: of('b', (s) => native(s, 1, false)),
+      stumpA: of('sa', (s) => native(s, 0, true)), stumpB: of('sb', (s) => native(s, 1, true)),
+      rockA: [{ geo: ROCKS[0], mat: stone }], rockB: [{ geo: ROCKS[1], mat: stone }],
+    };
+  }
   return {
     treeA: tree('pine', 9.2, 0x4a7a44) ?? prop('tree_single_A'),
     treeB: tree('oak', 6.6, 0x6a9a3e) ?? prop('tree_single_B'),
@@ -202,14 +255,15 @@ export class RealmNodes {
     const g = realm.group;
     const n = this.list.length || 1;
     const leaves = crown('bush');
-    const leafColor = new THREE.Color(0x4a8a3e).lerp(realm.groundColor(), 0.25);
+    const [leafTone, berryTone] = BUSHES[realm.def.place ?? 'sky'] ?? [0x4a8a3e, 0xff5a4a];
+    const leafColor = new THREE.Color(leafTone).lerp(realm.groundColor(), 0.25);
     const leaf = leaves ? leafMaterial({ color: leafColor }, 0.1, 1.2, 0.05) : new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.9, flatShading: true });
     const parts = gathered(realm);
-    const berry = new THREE.MeshStandardMaterial({ color: 0xff5a4a, emissive: 0xff3a2a, emissiveIntensity: 0.35, roughness: 0.5 });
+    const berry = new THREE.MeshStandardMaterial({ color: berryTone, emissive: berryTone, emissiveIntensity: 0.35, roughness: 0.5 });
     this.layers['treeA'] = new NodeLayer(parts['treeA'], n, g);
     this.layers['treeB'] = new NodeLayer(parts['treeB'], n, g);
-    this.layers['stumpA'] = new NodeLayer(stump('tree_single_A_cut', parts['treeA']), n, g);
-    this.layers['stumpB'] = new NodeLayer(stump('tree_single_B_cut', parts['treeB']), n, g);
+    this.layers['stumpA'] = new NodeLayer(parts['stumpA'] ?? stump('tree_single_A_cut', parts['treeA']), n, g);
+    this.layers['stumpB'] = new NodeLayer(parts['stumpB'] ?? stump('tree_single_B_cut', parts['treeB']), n, g);
     this.layers['rockA'] = new NodeLayer(parts['rockA'], n, g);
     this.layers['rockB'] = new NodeLayer(parts['rockB'], n, g);
     this.layers['bush'] = new NodeLayer([{ geo: leaves ?? bushGeo, mat: leaf }], n, g);

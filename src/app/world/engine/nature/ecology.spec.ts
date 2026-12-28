@@ -1,4 +1,4 @@
-import { Ecology, SPECIES_IDS, type SpeciesId } from './ecology';
+import { Ecology, faunaOf, SPECIES, SPECIES_IDS, type SpeciesId } from './ecology';
 
 function rng(seed: number): () => number {
   let a = seed;
@@ -48,6 +48,18 @@ describe('ecology', () => {
     run(e, 149);
     expect(e.tally.starved).toBeGreaterThan(1);
     expect(e.count('wolf')).toBeLessThan(6);
+  });
+
+  it('has a web of the same shape in every realm, with animals of its own', () => {
+    for (const place of ['abyss', 'aerie', 'under']) {
+      const fauna = faunaOf(place);
+      expect(fauna.map((id) => SPECIES[id].role)).toEqual(faunaOf('wild'));
+      for (const id of fauna) for (const p of SPECIES[id].prey) expect(fauna).toContain(p);
+      const e = new Ecology({ x: 0, z: 0, radius: 100, fertility: 0.8, fauna, pushOut: () => undefined }, rng(3));
+      run(e, 600);
+      expect(new Set(e.animals.map((a) => a.sp.id)).size).toBeGreaterThan(3);
+      expect(e.animals.every((a) => fauna.includes(a.sp.id))).toBe(true);
+    }
   });
 
   it('keeps every animal inside its realm', () => {

@@ -64,6 +64,9 @@ export const HAS: Record<string, [VenueKind, string][]> = {
   circuit: [['arena', 'The Neon Ring'], ['fair', 'The Velocity Fair'], ['hall', 'Central Exchange']],
   shatter: [['hall', 'The Echoing Hall'], ['shops', 'Icicle Row'], ['tavern', 'The Avalanche']],
   wild: [['theatre', 'The Greenwood Stage'], ['fair', 'The Harvest Fair'], ['tavern', 'The Antler and Acorn']],
+  abyss: [['theatre', 'The Pearl Stage'], ['shops', 'Barnacle Row'], ['tavern', 'The Drowned Bell']],
+  aerie: [['fair', 'The Kite Fair'], ['hall', 'The Hall of Winds'], ['tavern', 'The Lowest Cloud']],
+  under: [['arena', 'The Echo Pit'], ['market', 'The Lantern Market'], ['tavern', 'The Blind Mole']],
 };
 
 const gap = (a: { x: number; z: number }, x: number, z: number) => Math.hypot(a.x - x, a.z - z);

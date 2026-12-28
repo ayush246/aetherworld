@@ -672,6 +672,12 @@ export class Flocks {
 
   /** A realm that is neither in view nor casting shadows into it needs no going through, but for its lights and what shows from afar. */
   private top(o: THREE.Object3D, stirred: boolean): void {
+    // Out of the picture altogether (surroundings.ts), but the lights must stay: their number is built into every shader.
+    if (o.userData['away']) {
+      const moved = place(o, stirred);
+      for (const c of o.children) if ((c as THREE.Light).isLight) this.walk(c, moved, false);
+      return;
+    }
     const ball = o.userData['bounds'] as THREE.Sphere | undefined;
     if (!ball || !o.visible || this.seen.see(ball.center.x, ball.center.y, ball.center.z, ball.radius) || (this.shading && this.lit.see(ball.center.x, ball.center.y, ball.center.z, ball.radius))) {
       this.walk(o, stirred, false);

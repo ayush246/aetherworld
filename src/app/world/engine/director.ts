@@ -6,6 +6,7 @@ import type { Actor } from './actor';
 import type { Realm } from './land/realm';
 import { Person } from './people/people';
 import type { Vista } from './land/landscape';
+import { SEA_LEVEL } from './land/place';
 import type { Hotspot } from './sim';
 import { pick } from './maths';
 
@@ -375,9 +376,11 @@ export class Director {
   focusRealm(r: Realm): void {
     this.setMode('free');
     const ang = Math.atan2(r.center.z, r.center.x) + 0.6;
+    // Under the sea one can't see as far, and under the ground there are walls.
+    const [out, up] = r.def.place === 'cave' ? [0.74, 27] : r.def.place === 'sea' ? [0.95, 42] : [1.25, r.radius * 0.6];
     this.freeFly = {
       look: r.center.clone().setY(r.center.y + 4),
-      pos: r.center.clone().add(new THREE.Vector3(Math.cos(ang) * r.radius * 1.25, r.radius * 0.6, Math.sin(ang) * r.radius * 1.25)),
+      pos: r.center.clone().add(new THREE.Vector3(Math.cos(ang) * r.radius * out, up, Math.sin(ang) * r.radius * out)),
     };
     this.caption = `${r.def.name} · ${r.def.subtitle}`;
     this.beginFly();
@@ -401,7 +404,7 @@ export class Director {
     this.setMode('free');
     const a = Math.atan2(this.ctx.camera.position.z - look.z, this.ctx.camera.position.x - look.x);
     const pos = new THREE.Vector3(look.x + Math.cos(a) * dist, 0, look.z + Math.sin(a) * dist);
-    pos.y = Math.max(look.y + height, this.ctx.sim.heightAt(pos.x, pos.z) + Math.min(14, height));
+    pos.y = Math.max(look.y + height, this.ctx.sim.heightAt(pos.x, pos.z, look.y) + Math.min(14, height));
     this.freeFly = { look: look.clone(), pos };
     if (moving) this.escort = { pos: moving, last: moving.clone() };
     this.caption = caption;
@@ -433,6 +436,16 @@ export class Director {
     this.flyArc = dist > 150 ? Math.min(dist * 0.2, 320) : 0;
     // The director cuts between far places rather than racing across the world.
     this.fly = this.mode === 'director' && dist > 1100 ? 1 : 0;
+    const { sim } = this.ctx;
+    const [from, to] = [sim.cavernAt(this.flyFromPos), sim.cavernAt(target)];
+    if (from !== to) {
+      // There is rock between: nobody flies through that.
+      this.flyFromPos.copy(target);
+      this.flyFromLook.copy(this.freeFly ? this.freeFly.look : this.wantLook);
+      this.flyDur = 0.01;
+      this.flyArc = 0;
+      if (!this.freeFly) this.fly = 1;
+    } else if (to || target.y < SEA_LEVEL) this.flyArc = Math.min(this.flyArc, 12);
     if (this.fly) {
       cam.position.copy(target);
       this.look.copy(this.freeFly ? this.freeFly.look : this.wantLook);
@@ -538,8 +551,10 @@ export class Director {
         const r = pick(sim.realms);
         const s = base('establish', 11);
         s.realm = r;
-        s.dist = r.radius * (1.05 + Math.random() * 0.35);
-        s.height = 45 + Math.random() * 50;
+        const wide = Math.random();
+        if (r.def.place === 'cave') [s.dist, s.height] = [r.radius * (0.55 + wide * 0.25), 22 + Math.random() * 14];
+        else if (r.def.place === 'sea') [s.dist, s.height] = [r.radius * (0.8 + wide * 0.2), 30 + Math.random() * 22];
+        else [s.dist, s.height] = [r.radius * (1.05 + wide * 0.35), 45 + Math.random() * 50];
         s.caption = `${r.def.name} · ${r.def.subtitle}`;
         return s;
       }
@@ -559,7 +574,7 @@ export class Director {
         const v = s.vista!;
         this.wantLook.copy(v.look);
         this.wantPos.set(v.look.x + Math.cos(s.angle) * s.dist, v.look.y + s.height, v.look.z + Math.sin(s.angle) * s.dist);
-        this.wantPos.y = Math.max(this.wantPos.y, this.ctx.sim.heightAt(this.wantPos.x, this.wantPos.z) + 14);
+        this.wantPos.y = Math.max(this.wantPos.y, this.ctx.sim.heightAt(this.wantPos.x, this.wantPos.z, this.wantLook.y) + 14);
         return true;
       }
       case 'establish': {
@@ -572,7 +587,7 @@ export class Director {
         if (!a || !(a instanceof Person) || !a.inTransit) return false;
         this.wantLook.copy(a.pos);
         this.wantPos.copy(a.pos).add(new THREE.Vector3(Math.cos(s.angle) * 13, 5, Math.sin(s.angle) * 13));
-        this.wantPos.y = Math.max(this.wantPos.y, this.ctx.sim.heightAt(this.wantPos.x, this.wantPos.z) + 2);
+        this.wantPos.y = Math.max(this.wantPos.y, this.ctx.sim.floorAt(this.wantPos.x, this.wantPos.z, this.wantPos.y) + 2);
         return true;
       }
       case 'action': {
@@ -676,8 +691,9 @@ export class Director {
     if (this.mode === 'director') this.updateDirector(dt);
     else this.updateUser(dt);
     // Keep the camera above the ground and the water.
-    const g = this.ctx.sim.heightAt(cam.position.x, cam.position.z) + 1.2;
+    const g = this.ctx.sim.floorAt(cam.position.x, cam.position.z, cam.position.y) + 1.2;
     if (cam.position.y < g) cam.position.y = g;
+    this.ctx.sim.keepInside(cam.position);
     this.keepOut(cam);
     // Screen shake.
     if (this.ctx.shake > 0) {
@@ -696,7 +712,7 @@ export class Director {
   private keepOut(cam: THREE.PerspectiveCamera): void {
     const { sim } = this.ctx;
     const r = this.fly >= 1 ? sim.realmAt(cam.position) : null;
-    const up = cam.position.y - sim.heightAt(cam.position.x, cam.position.z);
+    const up = cam.position.y - sim.floorAt(cam.position.x, cam.position.z, cam.position.y);
     if (r && up < 4) r.obstacles.pushOut(cam.position, 0.5);
     const near = THREE.MathUtils.clamp((up - 45) * 0.012, 0.1, 3);
     if (Math.abs(near - cam.near) > cam.near * 0.08) {

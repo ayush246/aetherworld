@@ -25,6 +25,7 @@ export const ARMS_LAST = 160;
 const TRIBE_NAMES: Record<string, string> = {
   nexus: 'Nexus Council', ember: 'Ember Clans', mind: 'Mindscape Circle', arcane: 'Starweave Kin', forge: 'Foundry Guild',
   umbra: 'Umbral Coven', citadel: 'Aegis Order', mirage: 'Mirage Caravan', circuit: 'Circuit Crews', shatter: 'Shatterpeak Holds', wild: 'Wildheart Packs',
+  abyss: 'Tidefall Shoals', aerie: 'Cloudreach Flights', under: 'Glimmerdeep Burrows',
 };
 export function tribeName(realmId: string): string {
   return TRIBE_NAMES[realmId] ?? realmId;

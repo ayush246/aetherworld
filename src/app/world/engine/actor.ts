@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Ctx } from './ctx';
 import type { Realm } from './land/realm';
 import { SEA } from './land/land';
+import { FAR_BELOW } from './land/place';
 import { clear, findRoute, type Waypoint } from './land/pathfind';
 
 export type Team = 'people' | 'hollow';
@@ -115,7 +116,8 @@ export abstract class Actor {
     const realm = this.realm;
     const ground = realm.footing(this.pos.x, this.pos.z);
     // Beyond the realm there is more land, and then the sea.
-    const inside = realm.distToCenter(this.pos) < realm.radius || ground > SEA - 0.4;
+    const { place } = realm.def;
+    const inside = realm.distToCenter(this.pos) < realm.radius || place === 'sea' || place === 'cave' || (!place && ground > SEA - 0.4);
     if (this.airborne) {
       this.vel.y -= GRAVITY * dt;
       this.pos.addScaledVector(this.vel, dt);
@@ -158,7 +160,7 @@ export abstract class Actor {
         if (this.vel.lengthSq() > 25) this.vel.setLength(5);
         this.flung = false;
         this.stun = Math.max(this.stun, 0.35);
-      } else if (!inside && this.pos.y < SEA - 1.5) {
+      } else if (!inside && this.pos.y < (place ? realm.center.y - FAR_BELOW : SEA - 1.5)) {
         ctx.sim.lostAtSea(this);
       }
       return;
@@ -229,6 +231,8 @@ export abstract class Actor {
   private freed = false;
   /** Routes that may still be planned ahead in this step of the world: a few at a time, so that no step takes long. */
   static plans = 2;
+  private stuckX = Infinity;
+  private stuckZ = 0;
   private watchT = 0;
   private watchD = Infinity;
 
@@ -257,7 +261,7 @@ export abstract class Actor {
     // With something in between, plan the way round before walking into it. (Not after somebody who keeps moving.)
     if (!this.planned && this.watchT > 0.2 && Actor.plans > 0) {
       this.planned = true;
-      if (dist > 3 && !this.realm.isWilds && this.realm.reach.has(this.pos.x, this.pos.z) && !clear(this.realm.obstacles, this.pos, target, this.girth)) {
+      if ((dist > 3 || this.freed) && !this.realm.isWilds && this.realm.reach.has(this.pos.x, this.pos.z) && !clear(this.realm.obstacles, this.pos, target, this.girth)) {
         Actor.plans--;
         const route = findRoute(this.realm.obstacles, this.pos, target, this.girth, (x, z) => this.realm.contains(x, z, 2), this.freed);
         this.freed = false;
@@ -275,7 +279,7 @@ export abstract class Actor {
         const climb = () => {
           const out = reach.nearest(this.pos.x, this.pos.z);
           // Out in the open already: climbing would only put them back where they stand.
-          if (!out || Math.hypot(out.x - this.pos.x, out.z - this.pos.z) < 1.2) return false;
+          if (!out || Math.hypot(out.x - this.pos.x, out.z - this.pos.z) < 0.3) return false;
           this.pos.set(out.x, this.realm.footing(out.x, out.z), out.z);
           this.watchD = Infinity;
           // From out here there may be a way that doesn't lead back in.
@@ -284,9 +288,16 @@ export abstract class Actor {
           return true;
         };
         if (!reach.has(this.pos.x, this.pos.z) && climb()) return true;
+        // Stuck in the very same place as last time: the way found from here cannot be walked.
+        const again = Math.hypot(this.pos.x - this.stuckX, this.pos.z - this.stuckZ) < 0.5;
+        this.stuckX = this.pos.x;
+        this.stuckZ = this.pos.z;
+        if (again && (this.squeezeOut(target) || climb())) return true;
         const route = findRoute(this.realm.obstacles, this.pos, target, this.girth, (x, z) => this.realm.contains(x, z, 2));
         // No way to somewhere that can be reached: it is this spot that is closed in.
-        if ((!route || route.short) && reach.has(target.x, target.z) && !this.realm.obstacles.blocked(target.x, target.z, this.girth) && climb()) return true;
+        const end = route?.points.at(-1);
+        const near = !!end && Math.hypot(end.x - target.x, end.z - target.z) < 6;
+        if ((!route || route.short) && reach.has(target.x, target.z) && !(near && this.realm.obstacles.blocked(target.x, target.z, this.girth)) && climb()) return true;
         this.way = route?.points ?? [];
         this.wayShort = !!route?.short;
         this.watchD = Infinity;
@@ -307,6 +318,28 @@ export abstract class Actor {
     this.pos.z += ((next.z - this.pos.z) / d) * step;
     this.faceToward(_t.set(next.x, this.pos.y, next.z), dt, turnRate);
     return true;
+  }
+
+  /** Wedged at the edge of something, by a crowd perhaps: a step or two aside, to where the way leads on. */
+  private squeezeOut(target: THREE.Vector3): boolean {
+    const { realm, girth } = this;
+    let tries = 3;
+    for (let i = 0; i < 24 && tries; i++) {
+      const a = this.id + i * 2.399;
+      const d = 0.8 + i * 0.1;
+      const x = this.pos.x + Math.cos(a) * d;
+      const z = this.pos.z + Math.sin(a) * d;
+      if (realm.obstacles.blocked(x, z, girth) || !realm.reach.has(x, z)) continue;
+      tries--;
+      _t.set(x, 0, z);
+      const route = findRoute(realm.obstacles, _t, target, girth, (px, pz) => realm.contains(px, pz, 2), true);
+      if (!route || route.short) continue;
+      this.pos.set(x, realm.footing(x, z), z);
+      this.way = route.points;
+      this.watchD = Infinity;
+      return true;
+    }
+    return false;
   }
 
   private avoidSide = 0;

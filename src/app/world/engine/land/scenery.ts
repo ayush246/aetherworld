@@ -55,12 +55,12 @@ function girth(geo: THREE.BufferGeometry, m: THREE.Matrix4): number {
   return Math.max(Math.max(-min.x, max.x) * Math.hypot(e[0], e[1], e[2]), Math.max(-min.z, max.z) * Math.hypot(e[8], e[9], e[10]));
 }
 
-function mtx(me: Realm, p: THREE.Vector3, s: THREE.Vector3 | number, ry = me.rand() * Math.PI * 2, tilt = 0): THREE.Matrix4 {
+export function mtx(me: Realm, p: THREE.Vector3, s: THREE.Vector3 | number, ry = me.rand() * Math.PI * 2, tilt = 0): THREE.Matrix4 {
   const sc = typeof s === 'number' ? new THREE.Vector3(s, s, s) : s;
   return new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromEuler(new THREE.Euler((me.rand() - 0.5) * tilt, ry, (me.rand() - 0.5) * tilt)), sc);
 }
 
-function trees(me: Realm, n: number, leaf: THREE.MeshStandardMaterial, bark: THREE.Material, minR: number): void {
+export function trees(me: Realm, n: number, leaf: THREE.MeshStandardMaterial, bark: THREE.Material, minR: number): void {
   const trunk = model('tree_trunk') ?? new THREE.CylinderGeometry(0.2, 0.35, 3.4, 6).translate(0, 1.7, 0);
   const leaves = crown('tree');
   const plain = leaves ?? model('tree_crown') ?? mergeGeometries([
@@ -81,13 +81,13 @@ function trees(me: Realm, n: number, leaf: THREE.MeshStandardMaterial, bark: THR
 }
 
 /** A pool that lies as the land does, with a glowing edge. It keeps clear of what stands near it. */
-function pool(me: Realm, p: THREE.Vector3, size: number, edge: number, mat: THREE.Material): void {
+export function pool(me: Realm, p: THREE.Vector3, size: number, edge: number, mat: THREE.Material): void {
   const r = Math.max(1.2, Math.min(size, me.room(p.x, p.z, size + 1) - 0.4));
   me.lay(p, 0, r, mat, 0.05);
   me.lay(p, r, r + 0.25, glowMat(edge, 3), 0.06);
 }
 
-function crystals(me: Realm, n: number, color: number, minR: number, scale = 1): void {
+export function crystals(me: Realm, n: number, color: number, minR: number, scale = 1): void {
   const geo = model('crystal') ?? new THREE.OctahedronGeometry(1, 0).scale(0.35, 1.5, 0.35).translate(0, 1.1, 0);
   const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.2, roughness: 0.15, transparent: true, opacity: 0.9 });
   const ms: THREE.Matrix4[] = [];
@@ -107,7 +107,7 @@ function crystals(me: Realm, n: number, color: number, minR: number, scale = 1):
  * How low something `size` across may drift on its way round the realm at distance `r`: over the
  * hills, over the rooftops, and rising and sinking gently between them. By its angle.
  */
-function aloft(me: Realm, r: number, size: number): (a: number) => number {
+export function aloft(me: Realm, r: number, size: number): (a: number) => number {
   const N = 72;
   const need = Array.from({ length: N }, (_, i) => {
     const a = (i / N) * Math.PI * 2;
@@ -896,6 +896,6 @@ function wild(me: Realm): void {
 }
 
 /** How each realm is dressed. */
-export const SCENERY: Record<Theme, (me: Realm) => void> = {
+export const SCENERY: Partial<Record<Theme, (me: Realm) => void>> = {
   nexus, ember, mind, arcane, forge, umbra, citadel, mirage, circuit, shatter, wild,
 };

@@ -4,12 +4,13 @@
  */
 import * as THREE from 'three';
 import { leaveMarks } from './drawing/aftermath';
-import { emitters, splashes } from './drawing/ambience';
+import { bubble, emitters, splashes } from './drawing/ambience';
 import { Sfx } from './sound/audio';
 import { Birds } from './nature/birds';
 import { loadCreatures } from './nature/creatures';
 import type { Ctx, WorldCallbacks, WorldHandle } from './ctx';
 import { Debris } from './drawing/debris';
+import { farSights } from './land/apart';
 import { Decor } from './land/decor';
 import { Director } from './director';
 import { Effects } from './drawing/effects';
@@ -30,7 +31,9 @@ import { barrierMat } from './powers/powers';
 import { powersView, visit } from './powers-view';
 import { Projectiles } from './powers/projectiles';
 import { loadProps } from './drawing/props';
+import { SEA_LEVEL } from './land/place';
 import type { Realm } from './land/realm';
+import { Breath } from './people/breath';
 import { everyRide } from './people/rides';
 import { riftMat } from './hollow/rifts';
 import { loadRaceModels, loadRisen } from './people/risen';
@@ -48,6 +51,7 @@ import { drawingOnlyShown } from './drawing/thrift';
 import { Pace } from './drawing/pace';
 import { Universe } from './drawing/universe';
 import { ShaderKeeper, warmShaders } from './drawing/warm';
+import { Surroundings } from './nature/surroundings';
 import { Weather } from './nature/weather';
 import { Wildlife, type WildSave } from './nature/wildlife';
 import { wind } from './nature/wind';
@@ -107,14 +111,14 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   if (!params.has('train')) {
     cb.onProgress(0.45, 'Filling the oceans');
     await yieldFrame();
-    ctx.landscape = new Landscape(scene, sim.land, sim.realms);
+    ctx.landscape = new Landscape(scene, sim.land, sim.grounded);
   }
-  const birds = new Birds(scene, sim.realms);
+  const birds = new Birds(scene, sim.realms.filter((r) => !r.def.place || r.def.place === 'sky'));
   const debris = new Debris(scene);
   // Sparks and chips land on the ground of whichever realm they fly over.
   glow.floorAt = smoke.floorAt = (p) => {
     const r = sim.realmAt(p);
-    return r?.contains(p.x, p.z) ? Math.min(p.y, r.height(p.x, p.z)) : sim.land.surface(p.x, p.z);
+    return r?.contains(p.x, p.z) ? Math.min(p.y, r.height(p.x, p.z)) : p.y < SEA_LEVEL - 1 ? -Infinity : sim.land.surface(p.x, p.z);
   };
   const music = new Music();
   let tension = 0;
@@ -149,12 +153,15 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
   if (ctx.landscape) {
     cb.onProgress(0.85, 'Letting the beasts out');
     decor = new Decor(scene, sim, ctx.landscape.vistas);
+    ctx.landscape.vistas.push(...farSights(sim.realms));
     await yieldFrame();
     ctx.wild = new Wildlife(ctx, saved?.wild as WildSave | undefined);
     ctx.pirates = new Pirates(ctx, saved?.pirates as PiratesSave | undefined);
     ctx.sky = new Skyships(ctx);
     await yieldFrame();
   }
+  const around = new Surroundings(sim, scene, hemi, star, universe.sky);
+  const breath = new Breath(scene);
   const director = new Director(ctx, renderer.domElement);
 
   // ------------------------------------------------------------ post
@@ -225,7 +232,7 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
     for (const r of sim.realms) {
       const d = r.center.distanceTo(camera.position);
       r.setDistance(d);
-      r.update(ctx.time, dt, d < 1500 && ctx.frustum.intersectsSphere(r.bounds));
+      r.update(ctx.time, dt, !r.away && d < 1500 && ctx.frustum.intersectsSphere(r.bounds));
     }
     scars.update(dt);
     emitters(ctx, dt);
@@ -277,6 +284,7 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
     wind.update(ctx.time, real);
     guard('camera', () => director.update(real));
     updateFrustum();
+    guard('surroundings', () => around.look(camera, ctx.landscape?.group ?? null));
     guard('universe', () => universe.update(ctx.time, camera));
     guard('landscape', () => ctx.landscape?.update(ctx.time, real * Math.min(speed, 2), camera, scene, sim.day.sunDir, sim.day.daylight * (1 - weather.gloom * 0.6)));
     guard('wildlife', () => ctx.wild?.draw(real * speed));
@@ -285,10 +293,11 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
       if (speed > 0 && !covered) thoughts.hush();
       else guard('thoughts', () => thoughts.update(real, director.followed ?? null, camera.position));
     }
+    guard('breath', () => breath.update(sim.people, around.place === 'sea', speed > 0 ? real : 0, (at) => bubble(ctx, at)));
     guard('birds', () => birds.update(speed > 0 ? real : 0, sim.time, camera));
     guard('debris', () => debris.update(real * Math.min(speed, 1.5)));
     guard('weather', () => {
-      weather.update(real, sim.time, camera, sim.realms, 1 - sim.day.daylight, scene);
+      weather.update(real, sim.time, camera, sim.realms, 1 - sim.day.daylight, scene, around.within);
       const rain = weather.realm ? weather.rainLevel : 0;
       sim.things.rain.realm = weather.realm;
       sim.things.rain.level = rain;
@@ -313,20 +322,21 @@ export async function createWorld(container: HTMLElement, cb: WorldCallbacks): P
     // Day and night: the sun (or moon) moves, the sky, fog and lights follow, lamps light up.
     const day = sim.day;
     guard('daylight', () => {
-      day.apply(scene, hemi, star);
+      day.apply(scene, hemi, star, around.place === 'cave');
       // Heavy weather dims the sun and greys the sky.
       const gloom = weather.gloom;
       star.intensity *= 1 - gloom;
       hemi.intensity *= 1 - gloom * 0.4;
-      universe.setDay(day.daylight * (1 - gloom * 0.6), day.sunDir);
-      post.setDaylight(day.daylight * (1 - gloom));
+      universe.setDay(day.daylight * (1 - gloom * 0.6), day.sunDir, scene.fog);
+      post.setDaylight(around.daylight * (1 - gloom));
       // Lightning.
       if (weather.flash > 0) {
         hemi.intensity += weather.flash * 2.5;
         star.intensity += weather.flash * 3;
       }
+      around.apply();
     });
-    stage.light(day.lightDir);
+    stage.light(around.light);
 
     if (!covered) {
       // Counted over all passes of the frame, not just the last.

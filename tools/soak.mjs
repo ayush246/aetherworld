@@ -17,8 +17,10 @@
  *
  * --dumps DIR  keeps the browser's crash dumps, in DIR/Crashpad/reports
  *
+ * --trace  keeps a rolling trace of the browser, and writes it out (trace-N.json, at most 6) after a hitch
+ *
  * Output (tools/reports/soak/):
- *   samples.jsonl   one health sample a minute
+ *   samples.jsonl   one health sample a minute, with frame times and hitches (frames over 70 ms)
  *   errors.jsonl    each distinct error or anomaly, once, with a stack
  *   status.json     latest sample plus totals, rewritten every minute
  *   life.json       for each start: what people spent their time on, who got stuck where, and the
@@ -107,6 +109,8 @@ const sampleFn = () => {
   const sim = ctx.sim;
   const r = window.__aetherRenderer;
   const errs = window.__soakErrors.splice(0);
+  const times = window.__soakTimes.splice(0).sort((a, b) => a - b);
+  const frame = (k) => Math.round((times[Math.floor(times.length * k)] ?? 0) * 10) / 10;
   let objects = 0;
   ctx.scene.traverse(() => objects++);
   const bad = [];
@@ -151,7 +155,7 @@ const sampleFn = () => {
         starvers: people
           .filter((p) => p.alive && p.hunger >= 1)
           .slice(0, 6)
-          .map((p) => ({ id: p.id, kind: p.kind, state: p.state, act: p.activity, realm: p.realm.def.id, home: p.home.def.id, hidden: p.hidden, carry: !!p.carry, hp: Math.round(p.hp), food: Math.round(soc.tribeOf(p.realm).store.food) })),
+          .map((p) => ({ id: p.id, kind: p.kind, state: p.state, act: p.activity, realm: p.realm.def.id, home: p.home.def.id, hidden: p.hidden, carry: !!p.carry, hp: Math.round(p.hp), food: Math.round(soc.tribeOf(p.realm.isWilds ? p.home : p.realm).store.food) })),
         carrying: people.filter((p) => p.carry).length,
         banded: people.filter((p) => p.band).length,
         badStore: soc.tribes.filter((t) => !Object.values(t.store).every((v) => Number.isFinite(v) && v >= 0)).map((t) => t.realm.def.id),
@@ -162,6 +166,8 @@ const sampleFn = () => {
     society,
     simTime: sim.time,
     frames: window.__soakFrames,
+    ms: { p50: frame(0.5), p95: frame(0.95), p99: frame(0.99), worst: Math.round(times.at(-1) ?? 0) },
+    hitches: window.__soakHitches.splice(0),
     people: people.length,
     alive,
     hollow: sim.hollow.length,
@@ -270,6 +276,43 @@ const readLife = () => {
   return JSON.parse(JSON.stringify({ simTime: sim.time, ...window.__life, stats: sim.stats, wielders: sim.people.filter((p) => p.discipline).map((p) => p.discipline.id), lessons: m?.lessons ?? null }));
 };
 
+/** The last minute or so of what the browser was at, always being written over. */
+const TRACE = {
+  transferMode: 'ReturnAsStream',
+  traceConfig: {
+    recordMode: 'recordContinuously',
+    traceBufferSizeInKb: 90_000,
+    includedCategories: ['devtools.timeline', 'v8.gc', 'gpu', '__metadata'],
+    excludedCategories: ['*'],
+  },
+};
+let tracer = null;
+let traces = 0;
+const startTrace = async (page) => {
+  tracer = await page.createCDPSession();
+  await tracer.send('Tracing.start', TRACE);
+};
+const keepTrace = async (page, hitches) => {
+  if (traces >= 6) return;
+  try {
+    const whole = new Promise((done) => tracer.once('Tracing.tracingComplete', done));
+    await tracer.send('Tracing.end');
+    const { stream } = await whole;
+    const parts = [];
+    for (let end = false; !end; ) {
+      const part = await tracer.send('IO.read', { handle: stream });
+      parts.push(Buffer.from(part.data, part.base64Encoded ? 'base64' : 'utf8'));
+      end = part.eof;
+    }
+    await tracer.send('IO.close', { handle: stream });
+    writeFileSync(join(outDir, `trace-${++traces}.json`), Buffer.concat(parts));
+    writeFileSync(join(outDir, `trace-${traces}.hitches.json`), JSON.stringify(hitches, null, 1));
+    await tracer.send('Tracing.start', TRACE);
+  } catch (e) {
+    logError('harness', `No trace: ${e.message}`);
+  }
+};
+
 const up = (u) => fetch(u, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false);
 let server = null;
 const serve = async () => {
@@ -352,14 +395,67 @@ const launch = async () => {
     window.__aetherHandle.setSpeed(s);
     window.__soakSpeed = s;
     window.__soakFrames = 0;
-    const tick = () => {
+    // How long every frame took, and what the camera was at when one took far too long.
+    window.__soakTimes = [];
+    window.__soakHitches = [];
+    let was = performance.now();
+    // Where the time of a slow frame went: the world's own thinking, the drawing, and jumps of the camera.
+    const spent = { think: 0, draw: 0 };
+    const timed = (on, name, as) => {
+      const run = on[name];
+      on[name] = function (...a) {
+        const t = performance.now();
+        try {
+          return run.apply(this, a);
+        } finally {
+          spent[as] += performance.now() - t;
+        }
+      };
+    };
+    timed(window.__aether.sim, 'update', 'think');
+    timed(window.__aetherPost, 'render', 'draw');
+    // Was the page busy, or was the whole computer held up? A worker with nothing to do counts along.
+    const busy = [];
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries()) busy.push([e.startTime, e.duration, (e.scripts ?? []).map((x) => `${Math.round(x.duration)} ${x.invoker} ${x.sourceFunctionName}`)]);
+      busy.splice(0, busy.length - 30);
+    }).observe({ type: 'long-animation-frame' });
+    let pauses = [];
+    const beat = new Worker(URL.createObjectURL(new Blob(['let w = Date.now(); setInterval(() => { const n = Date.now(); if (n - w > 45) postMessage([w, n - w]); w = n; }, 10);'])));
+    beat.onmessage = (e) => (pauses = [...pauses.slice(-20), e.data]);
+    const stood = window.__aether.camera.position.clone();
+    const info = window.__aetherRenderer.info;
+    let held = { ...info.memory, programs: info.programs.length };
+    const tick = (now) => {
       window.__soakFrames++;
+      const ms = now - was;
+      was = now;
+      const { think, draw } = spent;
+      spent.think = spent.draw = 0;
+      const jump = Math.round(stood.distanceTo(window.__aether.camera.position));
+      stood.copy(window.__aether.camera.position);
+      const holds = { ...info.memory, programs: info.programs.length };
+      const fresh = Object.fromEntries(Object.keys(holds).map((k) => [k, holds[k] - held[k]]));
+      held = holds;
+      window.__soakTimes.push(ms);
+      if (ms > 70 && window.__soakHitches.length < 40) {
+        const { sim, camera } = window.__aether;
+        const near = sim.realms.reduce((a, b) => (camera.position.distanceTo(b.center) < camera.position.distanceTo(a.center) ? b : a));
+        const hitch = { ms: Math.round(ms), sim: Math.round(sim.time), realm: near.def.id, think: Math.round(think), draw: Math.round(draw), jump, fresh, last: sim.events.at(-1)?.text ?? null };
+        window.__soakHitches.push(hitch);
+        const [from, wall] = [now - ms, Date.now()];
+        setTimeout(() => {
+          hitch.busy = busy.filter(([t, d]) => t + d > from && t < now + 20).map(([, d, by]) => [Math.round(d), ...by]);
+          hitch.held = pauses.filter(([t, d]) => t + d > wall - ms - 30 && t < wall + 30).map(([, d]) => d);
+        }, 700);
+      }
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }, speed);
   if (args.save && !(await page.evaluate(() => window.__aetherHandle.saving))) throw new Error('The save could not be read; not running over it.');
   await page.evaluate(watchLife);
+  if (args.trace) await startTrace(page);
   if (args.unseen) await page.evaluate(() => window.__aetherHandle.setCovered(true));
   const simStart = await page.evaluate(() => window.__aether.sim.time);
   state.launches = (state.launches ?? 0) + 1;
@@ -418,6 +514,7 @@ while (Date.now() < state.deadline && state.simTotal < simLimit) {
     await restart();
     continue;
   }
+  if (args.trace && s.hitches.length && last) await keepTrace(session.page, s.hitches);
   const now = Date.now();
   const fps = last ? ((s.frames - last.frames) * 1000) / (now - lastAt) : null;
   for (const e of s.errs) logError(e.source, e.message, { stack: e.stack, simTime: s.simTime });
@@ -427,8 +524,13 @@ while (Date.now() < state.deadline && state.simTotal < simLimit) {
   if (s.nanCount) logError('anomaly', `Non-finite position or hp: ${s.nan.join(', ')}`, { simTime: s.simTime });
   if (s.farCount) logError('anomaly', `Actors far outside their realm: ${s.far.join(', ')}`, { simTime: s.simTime });
   // A long journey is several crossings, often one straight after another: each is timed for itself.
-  const leg = (id) => s.hiddenInfo?.[id]?.activity ?? '';
-  for (const id of s.hidden) if (hiddenSince.get(id)?.leg !== leg(id)) hiddenSince.set(id, { leg: leg(id), t: s.simTime });
+  // Someone who is less far along than a minute ago has been there and set out again.
+  for (const id of s.hidden) {
+    const { activity: leg = '', u = 0 } = s.hiddenInfo?.[id] ?? {};
+    const before = hiddenSince.get(id);
+    if (before?.leg === leg && u >= before.u) before.u = u;
+    else hiddenSince.set(id, { leg, u, t: s.simTime });
+  }
   for (const [id, { t }] of hiddenSince) {
     if (!s.hidden.includes(id)) hiddenSince.delete(id);
     else if (s.simTime - t > 300) logError('anomaly', `Actor #${id} has been in transit (hidden) for over 5 sim minutes`, { simTime: s.simTime, info: s.hiddenInfo?.[id] });

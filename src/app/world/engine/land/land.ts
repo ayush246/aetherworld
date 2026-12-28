@@ -43,7 +43,8 @@ export interface LandRealm {
 }
 
 /** How a stretch of a route is travelled. */
-export type Way = 'road' | 'bridge' | 'sea';
+/** How a stretch is travelled: the last three only to realms that are not on the land (apart.ts). */
+export type Way = 'road' | 'bridge' | 'sea' | 'air' | 'dive' | 'shaft';
 
 export interface RoutePoint {
   x: number;

@@ -36,9 +36,12 @@ const RACE_BODIES: Record<string, string[]> = {
   orc: ['orc_barbarian', 'orc_knight'],
   troll: ['troll_barbarian'],
   demon: ['demon_rogue', 'demon_mage'],
+  merfolk: ['merfolk_mage', 'merfolk_rogue'],
+  skyfolk: ['skyfolk_mage', 'skyfolk_knight'],
+  deepfolk: ['deepfolk_barbarian', 'deepfolk_rogue'],
 };
 /** Per-race shape on top of the uniform scale: dwarves are broad. */
-const RACE_SHAPE: Record<string, [number, number, number]> = { dwarf: [1.18, 1, 1.18], troll: [1.1, 1, 1.1] };
+const RACE_SHAPE: Record<string, [number, number, number]> = { dwarf: [1.18, 1, 1.18], troll: [1.1, 1, 1.1], deepfolk: [1.08, 0.94, 1.08] };
 const raceProtos = new Map<string, THREE.Object3D[]>();
 let raceLoading: Promise<boolean> | null = null;
 

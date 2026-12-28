@@ -11,7 +11,7 @@ import { StatsApi } from '../stats-api';
   imports: [DecimalPipe, HeldChartComponent, PercentPipe, RangePickerComponent, RouterLink, SymbolDirective],
   template: `
     <h1>Factions</h1>
-    <p class="lead">Five powers share ten realms; the Nexus belongs to nobody. A realm changes hands when it is stormed, or when it revolts against whoever took it.</p>
+    <p class="lead">Five powers share ten realms. The Nexus belongs to nobody, nor do the realms under the sea, under the ground and above the clouds. A realm changes hands when it is stormed, or when it revolts against whoever took it.</p>
     <app-range-picker />
     <app-held-chart />
     @if (api.summary.value(); as s) {

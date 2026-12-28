@@ -9,11 +9,11 @@
 import * as THREE from 'three';
 import { creature, Herd as Drove, strideRate, type Pose } from './creatures';
 import type { Ctx } from '../ctx';
-import { Ecology, sizeOf, SPECIES, SPECIES_IDS, type Animal, type SpeciesId } from './ecology';
+import { Ecology, faunaOf, sizeOf, SPECIES, SPECIES_IDS, type Animal, type SpeciesId } from './ecology';
 import type { Realm } from '../land/realm';
 
 /** How well each realm feeds its grazers. */
-const FERTILITY: Record<string, number> = { nexus: 0.6, ember: 0.25, mind: 0.6, arcane: 1, forge: 0.35, umbra: 0.4, citadel: 0.7, mirage: 0.3, circuit: 0.45, shatter: 0.4, wild: 1 };
+const FERTILITY: Record<string, number> = { nexus: 0.6, ember: 0.25, mind: 0.6, arcane: 1, forge: 0.35, umbra: 0.4, citadel: 0.7, mirage: 0.3, circuit: 0.45, shatter: 0.4, wild: 1, abyss: 0.85, aerie: 0.75, under: 0.65 };
 const FERTILE = 0.5;
 /** Metres from the camera to a realm's edge within which its animals are drawn. */
 const DRAWN = 210;
@@ -31,7 +31,7 @@ interface Herd {
 const ROOM = 128;
 const DEAD: Pose = { phase: 0, swing: 0, gallop: 0, head: 0.35, turn: 0, lie: 0.3, seed: 0, gaze: 0 };
 /** An animal's pose, with the direction and slope it is easing toward. */
-type Gait = Pose & { yaw: number; tilt: number };
+type Gait = Pose & { yaw: number; tilt: number; up: number };
 const _a = new THREE.Matrix4();
 const _b = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -66,6 +66,7 @@ export class Wildlife {
       z: realm.center.z,
       radius: realm.walkRadius - 4,
       fertility: FERTILITY[realm.def.id] ?? FERTILE,
+      fauna: faunaOf(realm.def.id),
       pushOut: (p, r) => {
         probe.set(p.x, 0, p.z);
         if (realm.obstacles.pushOut(probe, r)) {
@@ -106,8 +107,13 @@ export class Wildlife {
   /** Somewhere in the realm to see a species: the first one, or null. */
   find(realm: Realm, id?: SpeciesId): THREE.Vector3 | null {
     const list = this.of(realm).animals;
-    const a = (id ? list.find((q) => q.sp.id === id) : undefined) ?? list.find((q) => q.state === 'hunt') ?? list.find((q) => q.sp.id === 'deer') ?? list[0];
-    return a ? new THREE.Vector3(a.x, realm.height(a.x, a.z), a.z) : null;
+    const a = (id ? list.find((q) => q.sp.id === id) : undefined) ?? list.find((q) => q.state === 'hunt') ?? list.find((q) => q.sp.role === 'deer') ?? list[0];
+    return a ? this.at(realm, a) : null;
+  }
+
+  /** Where an animal is, as far up as it swims or flies. */
+  at(realm: Realm, a: Animal): THREE.Vector3 {
+    return new THREE.Vector3(a.x, realm.height(a.x, a.z) + (this.gaits.get(a)?.up ?? a.sp.aloft), a.z);
   }
 
   update(dt: number): void {
@@ -145,9 +151,9 @@ export class Wildlife {
       if (!big || sim.time < this.quietUntil) continue;
       this.quietUntil = sim.time + (n.kind === 'kill' ? 100 : 45);
       const where = h.realm.def.name;
-      const text = n.kind === 'kill' ? `A ${n.hunter.name.toLowerCase()} brought down a ${n.prey.name.toLowerCase()} in ${where}`
+      const text = n.kind === 'kill' ? `${/^[aeiou]/i.test(n.hunter.name) ? 'An' : 'A'} ${n.hunter.name.toLowerCase()} brought down a ${n.prey.name.toLowerCase()} in ${where}`
         : n.kind === 'gone' ? `The last ${n.species.plural} of ${where} are gone`
-        : n.kind === 'returned' ? `${n.species.name === 'Deer' || n.species.name === 'Boar' ? n.species.name : n.species.plural[0].toUpperCase() + n.species.plural.slice(1)} have come back to ${where}`
+        : n.kind === 'returned' ? `${n.species.plural[0].toUpperCase() + n.species.plural.slice(1)} have come back to ${where}`
         : '';
       sim.event('wild', text, '#c8b070', h.realm);
       if (n.kind === 'kill') sim.ping(new THREE.Vector3(n.x, h.realm.height(n.x, n.z) + 0.6, n.z), 2.5, null, h.realm);
@@ -160,8 +166,12 @@ export class Wildlife {
     const cam = this.ctx.camera.position;
     for (const l of this.layers.values()) l.begin();
     for (const h of this.herds) {
-      if (!h.near || !this.ctx.frustum.intersectsSphere(h.realm.bounds)) continue;
-      for (const a of h.eco.animals) if ((a.x - cam.x) ** 2 + (a.z - cam.z) ** 2 < 260 * 260) this.pose(h, a, dt);
+      if (!h.near || h.realm.away || !this.ctx.frustum.intersectsSphere(h.realm.bounds)) continue;
+      for (const a of h.eco.animals) {
+        if ((a.x - cam.x) ** 2 + (a.z - cam.z) ** 2 > 260 * 260) continue;
+        if (this.layers.get(a.sp.id)!.body.motion) this.float(h, a, dt);
+        else this.pose(h, a, dt);
+      }
       for (const c of h.eco.carcasses) {
         const l = this.layers.get(c.sp.id)!;
         const size = c.size * (0.55 + 0.45 * Math.min(1, c.meat / (c.sp.meat * c.size)));
@@ -179,7 +189,7 @@ export class Wildlife {
     const { hip, joints } = l.body;
     const size = sizeOf(a);
     let g = this.gaits.get(a);
-    if (!g) this.gaits.set(a, (g = { phase: a.id, swing: 0, gallop: 0, head: 0, turn: 0, lie: 0, seed: (a.id * 0.618) % 1, gaze: 0, yaw: a.yaw, tilt: 0 }));
+    if (!g) this.gaits.set(a, (g = { phase: a.id, swing: 0, gallop: 0, head: 0, turn: 0, lie: 0, seed: (a.id * 0.618) % 1, gaze: 0, yaw: a.yaw, tilt: 0, up: 0 }));
     const ease = (rate: number) => 1 - Math.exp(-dt * rate);
     const moving = a.speed > 0.05;
     const running = a.speed > a.sp.walk * 1.5;
@@ -212,6 +222,43 @@ export class Wildlife {
     l.add(_a, g);
   }
 
+  /** Those that swim or fly: up where they roam, down where they feed or strike. */
+  private float(h: Herd, a: Animal, dt: number): void {
+    const l = this.layers.get(a.sp.id)!;
+    const { sp } = a;
+    const t = this.ctx.time;
+    const size = sizeOf(a);
+    const sky = h.realm.def.place !== 'sea' && l.body.motion === 'flap';
+    let g = this.gaits.get(a);
+    if (!g) this.gaits.set(a, (g = { phase: a.id, swing: 0.5, gallop: 0, head: 0, turn: 0, lie: 0, seed: (a.id * 0.618) % 1, gaze: 0, yaw: a.yaw, tilt: 0, up: sp.aloft }));
+    const ease = (rate: number) => 1 - Math.exp(-dt * rate);
+    const running = a.speed > sp.walk * 1.5;
+    const feeding = a.state === 'graze' || a.state === 'eat';
+    // Birds and moths come down to rest; whatever swims only sinks a little.
+    const rests = a.state === 'rest' && sky;
+    const strikes = a.state === 'hunt' && a.target && Math.hypot(a.target.x - a.x, a.target.z - a.z) < 14;
+    const roams = sp.aloft * (0.65 + 0.7 * g.seed) + Math.sin(t * 0.23 + a.id) * sp.aloft * 0.18;
+    const want = rests ? 0 : feeding ? Math.min(0.35, sp.aloft) * (sky ? 0.2 : 1) : strikes ? Math.max(0.3, a.target!.sp.aloft * 0.6) : a.state === 'rest' ? roams * 0.45 : roams;
+    const before = g.up;
+    g.up += (want - g.up) * ease(strikes ? 1.8 : 0.55);
+    const settled = rests || (feeding && sky) ? THREE.MathUtils.smoothstep(0.7 - g.up, 0, 0.6) : 0;
+    g.lie += (settled - g.lie) * ease(4);
+    // Big wings beat slowly, and mostly glide.
+    const span = l.body.geo.boundingSphere!.radius;
+    const glide = sky && span > 0.8 ? 0.25 + 0.55 * THREE.MathUtils.smoothstep(Math.sin(t * 0.45 + a.id), -0.2, 0.5) : 0.8;
+    const effort = (running || g.up > before + 0.6 * dt ? 1 : a.speed > 0.05 ? glide : 0.4) * (1 - g.lie);
+    g.swing += (effort - g.swing) * ease(2.5);
+    g.phase += dt * ((sky ? 9 : 4.2) / Math.sqrt(span * size + 0.12)) * (0.55 + 0.45 * g.swing + (running ? 0.45 : 0));
+    const veer = Math.atan2(Math.sin(a.yaw - g.yaw), Math.cos(a.yaw - g.yaw));
+    g.yaw += veer * ease(3.2);
+    g.turn += (THREE.MathUtils.clamp(veer * 0.9, -0.6, 0.6) - g.turn) * ease(2.5);
+    const climb = dt > 0 ? THREE.MathUtils.clamp((g.up - before) / dt / Math.max(1.2, a.speed), -0.6, 0.6) : -g.tilt;
+    g.tilt += (-climb - g.tilt) * ease(3);
+    const ground = h.realm.height(a.x, a.z);
+    _a.compose(_p.set(a.x, ground + g.up, a.z), _q.setFromEuler(_e.set(g.tilt + (feeding && !sky ? 0.45 : 0), g.yaw, -g.turn * (sky ? 1.1 : 0.6), 'YXZ')), _s.setScalar(size));
+    l.add(_a, g);
+  }
+
   // ------------------------------------------------------------------ the record
 
   save(): WildSave {
@@ -221,7 +268,7 @@ export class Wildlife {
   view(): { realm: string; realmId: string; color: string; pasture: number; counts: { id: SpeciesId; name: string; n: number }[] }[] {
     return this.herds.map((h) => {
       const c = h.eco.counts();
-      return { realm: h.realm.def.name, realmId: h.realm.def.id, color: h.realm.def.css, pasture: h.eco.pasture, counts: SPECIES_IDS.map((id) => ({ id, name: c[id] === 1 ? SPECIES[id].name.toLowerCase() : SPECIES[id].plural, n: c[id] })) };
+      return { realm: h.realm.def.name, realmId: h.realm.def.id, color: h.realm.def.css, pasture: h.eco.pasture, counts: h.eco.fauna.map((id) => ({ id, name: c[id] === 1 ? SPECIES[id].name.toLowerCase() : SPECIES[id].plural, n: c[id] })) };
     });
   }
 

@@ -176,7 +176,7 @@ export class Skyships {
     s.pos.z += Math.cos(s.yaw) * s.speed * dt;
     // Climb early for high ground ahead, and come down only on the approach.
     let floor = -Infinity;
-    for (const k of [0, 90, 200, 330]) if (k < d) floor = Math.max(floor, sim.heightAt(s.pos.x + Math.sin(s.yaw) * k, s.pos.z + Math.cos(s.yaw) * k) + CLEAR);
+    for (const k of [0, 90, 200, 330]) if (k < d) floor = Math.max(floor, sim.heightAt(s.pos.x + Math.sin(s.yaw) * k, s.pos.z + Math.cos(s.yaw) * k, s.pos.y) + CLEAR);
     const y = d < 150 ? _v.y : Math.max(floor, _v.y);
     s.pos.y += Math.max(-7, Math.min(9, (y - s.pos.y) * 0.5)) * dt;
     if (d > 7) return;

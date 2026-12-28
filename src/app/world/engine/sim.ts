@@ -15,7 +15,7 @@ import { Minion, type MinionOpts } from './powers/minions';
 import type { Pack } from './hollow/packs';
 import { Person } from './people/people';
 import { type Discipline, disciplineById, DISCIPLINES } from './powers/powers';
-import { attitude } from './people/races';
+import { attitude, raceById } from './people/races';
 import { Realm, type RealmDef } from './land/realm';
 import { type RiftLog, Rifts } from './hollow/rifts';
 import { type SavedPerson, type UniverseSave, WORLD } from './save';
@@ -24,6 +24,8 @@ import { Things } from './things/things';
 import { Outings } from './society/outings';
 import { Ventures } from './society/ventures';
 import { Lairs } from './hollow/lairs';
+import { APART, descent, LINKS, wayTo } from './land/apart';
+import { SEA_LEVEL } from './land/place';
 import { Wilds } from './land/wilds';
 import { BOUNTY, EDGE, fameOf, glory } from './people/renown';
 import type { SavedVenue } from './land/venue-plan';
@@ -61,9 +63,13 @@ export interface HotView {
 }
 
 const _v = new THREE.Vector3();
+const _near = new THREE.Vector3();
+const _seg = new THREE.Line3();
 
 export class Simulation {
   readonly realms: Realm[] = [];
+  /** Those that are part of the land; the others are under the sea, in the sky or under the ground (apart.ts). */
+  readonly grounded: Realm[] = [];
   nexus!: Realm;
   /** The seas, mountains, rivers and roads between the realms. */
   land!: Land;
@@ -161,6 +167,13 @@ export class Simulation {
       a.addGate(b);
       b.addGate(a);
     }
+    this.grounded.push(...this.realms);
+    // Those that are not on the land know of their gates from the start. The others open theirs when all else is in place.
+    for (const def of APART) {
+      const r = new Realm(def);
+      for (const id of LINKS[def.id]) r.addGate(this.realmById(id)!);
+      this.realms.push(r);
+    }
     const past = (saved?.world ?? 1) >= WORLD ? saved : null;
     for (const r of this.realms) {
       const t = past?.society?.tribes?.[r.def.id] as SocietySave['tribes'][string] | undefined;
@@ -168,24 +181,42 @@ export class Simulation {
       r.build(ctx.scene, keep.filter((k) => Number.isFinite(k.x + k.z)), past?.venues?.[r.def.id]);
     }
     // The land that joins them, and a road or sea lane for every pair of gates.
-    this.land = new Land(this.realms.map((r) => ({
+    this.land = new Land(this.grounded.map((r) => ({
       id: r.def.id, x: r.center.x, z: r.center.z, y: r.center.y, R: r.radius,
       rim: (x, z) => r.ground(x, z),
       gates: r.gates.map((g) => ({ to: g.dest.def.id, x: g.pos.x, z: g.pos.z, dx: g.dir.x, dz: g.dir.z })),
     })));
-    for (const r of this.realms) r.outside = (x, z) => this.land.height(x, z);
+    for (const r of this.grounded) r.outside = (x, z) => this.land.height(x, z);
     for (const route of this.land.routes) ctx.universe.connect(this.realmById(route.a)!, this.realmById(route.b)!, route);
     this.society = new Society(ctx, this);
     for (const r of this.realms) {
       r.openVenues();
       this.society.clearGrounds(r);
     }
+    this.openGates(ctx, past);
     this.things = new Things(ctx, this);
     this.deeds = new Deeds(ctx, this);
     this.outings = new Outings(ctx, this);
-    this.wilds = new Wilds(this.land, this.realms);
+    this.wilds = new Wilds(this.land, this.grounded);
     this.lairs = new Lairs(ctx, this, this.wilds);
     this.ventures = new Ventures(ctx, this, this.wilds);
+  }
+
+  /** Gates from the land to the realms that are not on it, clear of all that people have built, and the ways between. */
+  private openGates(ctx: Ctx, past: UniverseSave | null): void {
+    for (const r of this.realms) {
+      for (const id of LINKS[r.def.id] ?? []) {
+        const to = this.realmById(id)!;
+        const t = past?.society?.tribes?.[id] as SocietySave['tribes'][string] | undefined;
+        const tribe = this.society.tribeOf(to);
+        const keep = [
+          ...(t?.towers ?? []).map(([x, z]) => ({ x, z, r: 3 })), ...(t?.works ?? []).map((w) => ({ x: w.x, z: w.z, r: 4 })),
+          ...this.society.nodesIn(to).map((n) => ({ x: n.pos.x, z: n.pos.z, r: n.bulk })), { x: tribe.stockpile.x, z: tribe.stockpile.z, r: 7 },
+        ];
+        if (to.addLateGate(r, keep)) ctx.universe.connect(r, to, wayTo(r, to, (x, z) => this.land.surface(x, z)));
+        else r.gates.splice(r.gates.findIndex((g) => g.dest === to), 1);
+      }
+    }
   }
 
   populate(ctx: Ctx): void {
@@ -198,6 +229,9 @@ export class Simulation {
         this.add(m);
         for (let i = 0; i < 6; i++) this.spawnPerson(ctx, 'wielder', r, disc);
         for (let i = 0; i < 15; i++) this.spawnPerson(ctx, 'citizen', r, null);
+      } else if (r.def.crafts) {
+        for (const id of r.def.crafts) this.spawnPerson(ctx, 'wielder', r, disciplineById(id));
+        for (let i = 0; i < 12; i++) this.spawnPerson(ctx, 'citizen', r, null);
       } else {
         for (const d of DISCIPLINES) this.spawnPerson(ctx, 'wielder', r, d);
         for (let i = 0; i < 36; i++) this.spawnPerson(ctx, 'citizen', r, null);
@@ -245,7 +279,7 @@ export class Simulation {
   roomToTrain(r: Realm): boolean {
     let n = 0;
     for (const p of this.people) if (p.home === r && (p.kind === 'wielder' || p.drill)) n++;
-    return n < (r.def.discipline ? 6 : DISCIPLINES.length) + 3;
+    return n < (r.def.crafts?.length ?? (r.def.discipline ? 6 : DISCIPLINES.length)) + 3;
   }
 
   schoolOf(id: string): Discipline | undefined {
@@ -283,17 +317,86 @@ export class Simulation {
 
   realmAt(p: THREE.Vector3): Realm | null {
     for (const r of this.realms) {
-      if (r.distToCenter(p) < r.radius && Math.abs(p.y - r.center.y) < 160) return r;
+      if (r.distToCenter(p) < r.radius && r.holds(p.y)) return r;
     }
     return null;
   }
 
-  /** Height of whatever is under a point anywhere in the world: a realm, open land or water. */
-  heightAt(x: number, z: number): number {
+  /** Height of whatever is under a point anywhere in the world: a realm, open land or water. `y`: about how high the point is, as there are realms over and under others. */
+  heightAt(x: number, z: number, y = 0): number {
     for (const r of this.realms) {
-      if ((x - r.center.x) ** 2 + (z - r.center.z) ** 2 < r.radius * r.radius) return r.footing(x, z);
+      if ((x - r.center.x) ** 2 + (z - r.center.z) ** 2 < r.radius * r.radius && (!r.def.place || r.holds(y))) return r.footing(x, z);
+    }
+    if (y < SEA_LEVEL) for (const r of this.realms) {
+      const bed = r.bed(x, z);
+      if (bed !== null) return bed;
     }
     return this.land.surface(x, z);
+  }
+
+  /** The lowest the camera may go. It can dive to a realm under the sea, and follow people down to one under the ground. */
+  floorAt(x: number, z: number, y: number): number {
+    for (const r of this.realms) {
+      if (r.def.place === 'sea') {
+        const bed = r.bed(x, z);
+        if (bed !== null) return r.distToCenter(_v.set(x, y, z)) < r.radius ? r.footing(x, z) : bed;
+      } else if (r.def.place === 'cave') {
+        const d = this.descent(r);
+        if (Math.hypot(x - d.x, z - d.z) < d.r - 1.5) return d.foot - 5;
+        if (y < SEA_LEVEL && r.distToCenter(_v.set(x, y, z)) < r.radius + 100) return r.footing(x, z);
+      }
+    }
+    return this.heightAt(x, z, y);
+  }
+
+  private readonly shafts = new Map<Realm, ReturnType<typeof descent>>();
+  private descent(r: Realm): ReturnType<typeof descent> {
+    let d = this.shafts.get(r);
+    if (!d) this.shafts.set(r, (d = descent(r)));
+    return d;
+  }
+
+  /** The realm whose cavern, tunnels or shaft a point is in, if any. */
+  cavernAt(p: THREE.Vector3): Realm | null {
+    if (p.y > SEA_LEVEL) return null;
+    return this.realms.find((r) => r.def.place === 'cave' && r.distToCenter(p) < r.radius + 100) ?? null;
+  }
+
+  /** Moves a point that has got into the rock round a cavern back to the inside of it, or of the tunnels to it. */
+  keepInside(p: THREE.Vector3): void {
+    const r = this.cavernAt(p);
+    if (!r) return;
+    const { x, z, r: wide, foot, tunnels } = this.descent(r);
+    const off = Math.hypot(p.x - x, p.z - z);
+    if (off < wide + 4 && p.y > foot + 6) {
+      const k = Math.min(1, (wide - 1.6) / Math.max(off, 1e-3));
+      p.x = x + (p.x - x) * k;
+      p.z = z + (p.z - z) * k;
+      return;
+    }
+    const d = r.distToCenter(p);
+    if (d > r.radius - 1.5) {
+      let near = 14 * 14;
+      let at: THREE.Vector3 | null = null;
+      for (const line of tunnels) {
+        for (let i = 1; i < line.length; i++) {
+          const q = _seg.set(line[i - 1], line[i]).closestPointToPoint(p, true, _near);
+          const dd = q.distanceToSquared(p);
+          if (dd < near) {
+            near = dd;
+            at = _v.copy(q);
+          }
+        }
+      }
+      if (at) {
+        if (near > 16) p.sub(at).setLength(4).add(at);
+        return;
+      }
+      const k = (r.radius - 1.5) / d;
+      p.x = r.center.x + (p.x - r.center.x) * k;
+      p.z = r.center.z + (p.z - r.center.z) * k;
+    }
+    p.y = Math.min(p.y, r.roof(p.x, p.z) - 3);
   }
 
   realmById(id: string): Realm | undefined {
@@ -505,14 +608,15 @@ export class Simulation {
   lostAtSea(a: Actor): void {
     if (!a.alive) return;
     const by = a.lastHurtBy;
+    const sky = a.realm.def.place === 'sky';
     if (a instanceof Person) {
       const who = by instanceof Person ? ` by ${by.name}` : by ? ` by a ${by.name}` : '';
-      this.event('fall', `${a.name} was swept out to sea${who}`, '#ff5a6e', a.realm);
+      this.event('fall', `${a.name} ${sky ? 'fell from the sky' : 'was swept out to sea'}${who}`, '#ff5a6e', a.realm);
       this.ping(a.center, 5, null, a.realm);
     } else if (by instanceof Person) {
-      this.event('combat', `${by.name} hurled a ${a.name} into the sea`, by.css, a.realm);
+      this.event('combat', `${by.name} hurled a ${a.name} ${sky ? 'out of the sky' : 'into the sea'}`, by.css, a.realm);
     }
-    this.ctx.smoke.emit({ pos: a.pos.clone().setY(SEA), count: 24, speed: 4, spread: 0.6, vel: new THREE.Vector3(0, 5, 0), color: 0xcfe0ee, size: 0.5, sizeEnd: 1.4, life: 0.9, gravity: 12 });
+    if (!sky) this.ctx.smoke.emit({ pos: a.pos.clone().setY(SEA), count: 24, speed: 4, spread: 0.6, vel: new THREE.Vector3(0, 5, 0), color: 0xcfe0ee, size: 0.5, sizeEnd: 1.4, life: 0.9, gravity: 12 });
     this.kill(a, by, a instanceof Person, 'void');
   }
 
@@ -818,10 +922,15 @@ export class Simulation {
   /** A saved fighter who was once a citizen: one of the citizens of their home becomes them. */
   private trained(sp: SavedPerson, citizens: Person[] | undefined): Person | null {
     const disc = sp.kind === 'wielder' && sp.disc ? disciplineById(sp.disc) : undefined;
-    const i = disc && citizens ? citizens.findLastIndex((p) => !p.race.model && !p.job) : -1;
-    if (i < 0) return null;
-    const [p] = citizens!.splice(i, 1);
-    p.become(this.ctx, disc!);
+    const home = this.realmById(sp.home);
+    if (!disc || !home) return null;
+    const find = (ok: (p: Person) => boolean) => {
+      const i = citizens?.findLastIndex(ok) ?? -1;
+      return i < 0 ? null : citizens!.splice(i, 1)[0];
+    };
+    // Nobody is left out for want of a citizen to become them.
+    const p = find((q) => !q.race.model && !q.job) ?? find((q) => !q.job) ?? this.spawnCitizen(home);
+    p.become(this.ctx, disc, raceById(sp.race) ?? undefined);
     return p;
   }
 

@@ -36,20 +36,27 @@ export interface RiftLog {
 }
 
 const RIFT_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }';
+/** A tear in the air: darkness with something moving in it, burning at the edges. It fades out well inside its sheet. */
 const RIFT_FRAG = /* glsl */ `
   uniform float uTime; uniform float uOpen; varying vec2 vUv;
-  float h(float x){ return fract(sin(x * 91.7) * 43758.5); }
+  float h(vec2 p){ return fract(sin(dot(p, vec2(41.7, 289.3))) * 43758.5); }
+  float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
   void main(){
     float y = vUv.y;
-    float w = (0.06 + 0.22 * sin(y * 3.14159)) * uOpen;
-    float jag = (h(floor(y * 24.0 + uTime * 3.0)) - 0.5) * 0.08 * uOpen;
-    float d = abs(vUv.x - 0.5 - jag);
-    float core = smoothstep(w, w * 0.2, d);
-    float glow = smoothstep(w * 3.5, 0.0, d) * 0.6;
-    float scan = 0.7 + 0.3 * sin(y * 80.0 - uTime * 12.0);
-    vec3 col = mix(vec3(1.0, 0.12, 0.25), vec3(1.0, 0.85, 0.9), core) * (core * 3.0 + glow * scan * 1.6);
-    float a = clamp(core + glow, 0.0, 1.0) * smoothstep(0.0, 0.08, y) * smoothstep(1.0, 0.9, y);
-    gl_FragColor = vec4(col, a);
+    float rough = (n(vec2(y * 7.0, uTime * 1.1)) - 0.5) * 0.13 + (n(vec2(y * 26.0 + uTime * 2.0, uTime * 2.3)) - 0.5) * 0.05;
+    float side = vUv.x - 0.5 + (n(vec2(y * 3.0 - uTime * 0.4, 7.0)) - 0.5) * 0.12 * uOpen;
+    float w = (0.17 * sin(y * 3.14159) + rough * sin(y * 3.14159)) * uOpen;
+    float d = abs(side) - w;
+    float ends = smoothstep(0.0, 0.07, y) * smoothstep(1.0, 0.9, y) * uOpen;
+    float px = fwidth(d) + 0.004;
+    float inside = smoothstep(px, -px, d);
+    float edge = exp(-abs(d) * 38.0);
+    float halo = exp(-max(d, 0.0) * 13.0) * smoothstep(0.5, 0.3, abs(vUv.x - 0.5));
+    float deep = n(vec2(side * 12.0 + uTime * 0.5, y * 9.0 - uTime * 1.6)) * n(vec2(side * 22.0, y * 17.0 + uTime));
+    vec3 col = vec3(1.0, 0.1, 0.22) * (halo * 0.42 * (1.0 - inside) + inside * deep * 0.9) + vec3(1.0, 0.42, 0.5) * edge * 1.5;
+    // Light is added; the darkness within covers what is behind it.
+    gl_FragColor = vec4(col * ends, inside * 0.88 * ends);
   }`;
 
 export const riftMat = () =>
@@ -58,7 +65,7 @@ export const riftMat = () =>
     vertexShader: RIFT_VERT,
     fragmentShader: RIFT_FRAG,
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    premultipliedAlpha: true,
     depthWrite: false,
     side: THREE.DoubleSide,
   });

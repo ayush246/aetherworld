@@ -51,7 +51,8 @@ export function findRoute(o: Obstacles, from: Waypoint, to: Waypoint, r: number,
   const route = search(o, from, to, r, inside, STEP);
   if (!closely || (route && !route.short)) return route;
   // (Somewhere solid can only ever be got near to.)
-  if (o.blocked(to.x, to.z, r) || Math.hypot(to.x - from.x, to.z - from.z) > (SIDE * FINE) / 2) return route;
+  const end = route?.points.at(-1);
+  if ((end && Math.hypot(end.x - to.x, end.z - to.z) < 6 && o.blocked(to.x, to.z, r)) || Math.hypot(to.x - from.x, to.z - from.z) > (SIDE * FINE) / 2) return route;
   return search(o, from, to, r, inside, FINE) ?? route;
 }
 
@@ -153,6 +154,8 @@ function search(o: Obstacles, from: Waypoint, to: Waypoint, r: number, inside: (
         const nk = k + di * SIDE + dj;
         const ng = g + (di && dj ? 1.414 : 1);
         if (reached[nk] === now && ng >= cost[nk]) continue;
+        // Two posts can stand too close together to pass, and yet leave the cells on either side open.
+        if (o.blocked(px(i + di / 2), pz(j + dj / 2), r)) continue;
         reached[nk] = now;
         cost[nk] = ng;
         back[nk] = k;

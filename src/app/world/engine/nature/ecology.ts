@@ -8,15 +8,26 @@
  * rise and fall with its food and its hunters. When a species has died out in a realm, a few
  * wander in from the country outside once there is something for them to live on.
  *
+ * Under the sea, in the sky and under the ground other animals play the same six parts.
+ *
  * Rules only, no three.js: wildlife.ts draws the animals and supplies the ground.
  */
 
-export type SpeciesId = 'rabbit' | 'deer' | 'boar' | 'fox' | 'wolf' | 'bear';
+/** The part each plays in its food web, called after those that play it on land. */
+export type Role = 'rabbit' | 'deer' | 'boar' | 'fox' | 'wolf' | 'bear';
+export type SpeciesId =
+  | Role
+  | 'silverfin' | 'manta' | 'turtle' | 'eel' | 'shark' | 'longneck'
+  | 'puffling' | 'cloudram' | 'drifter' | 'falcon' | 'gryphon' | 'roc'
+  | 'glowmoth' | 'stoneback' | 'digger' | 'bat' | 'stalker' | 'wyrm';
 
 export interface Species {
   id: SpeciesId;
+  role: Role;
   name: string;
   plural: string;
+  /** Metres over the ground at which it swims or flies about; 0 for those that go on foot. */
+  aloft: number;
   grazes: boolean;
   berries: boolean;
   carrion: boolean;
@@ -42,7 +53,7 @@ export interface Species {
   radius: number;
 }
 
-export const SPECIES: Record<SpeciesId, Species> = {
+const LAND: Record<Role, Omit<Species, 'role' | 'aloft'>> = {
   rabbit: { id: 'rabbit', name: 'Rabbit', plural: 'rabbits', grazes: true, berries: false, carrion: false, prey: [], burn: 1 / 200, walk: 1.5, run: 7.4, sight: 13, litter: [2, 4], mature: 80, rest: 125, life: 800, meat: 0.35, fill: 0, start: 10, cap: 30, radius: 0.25 },
   deer: { id: 'deer', name: 'Deer', plural: 'deer', grazes: true, berries: false, carrion: false, prey: [], burn: 1 / 280, walk: 1.4, run: 9.4, sight: 24, litter: [1, 2], mature: 170, rest: 290, life: 1700, meat: 2, fill: 0, start: 6, cap: 16, radius: 0.6 },
   boar: { id: 'boar', name: 'Boar', plural: 'boar', grazes: true, berries: false, carrion: true, prey: [], burn: 1 / 300, walk: 1.3, run: 6.9, sight: 15, litter: [1, 3], mature: 170, rest: 330, life: 1600, meat: 1.7, fill: 0.5, start: 4, cap: 10, radius: 0.55 },
@@ -50,7 +61,30 @@ export const SPECIES: Record<SpeciesId, Species> = {
   wolf: { id: 'wolf', name: 'Wolf', plural: 'wolves', grazes: false, berries: false, carrion: true, prey: ['deer', 'boar', 'rabbit'], burn: 1 / 170, walk: 2, run: 9.7, sight: 42, litter: [1, 2], mature: 240, rest: 430, life: 1500, meat: 1.2, fill: 0.42, start: 3, cap: 9, radius: 0.5 },
   bear: { id: 'bear', name: 'Bear', plural: 'bears', grazes: false, berries: true, carrion: true, prey: ['boar', 'deer'], burn: 1 / 420, walk: 1.4, run: 7.8, sight: 34, litter: [1, 1], mature: 420, rest: 800, life: 3200, meat: 3, fill: 0.5, start: 1, cap: 3, radius: 0.95 },
 };
+const ROLES = Object.keys(LAND) as Role[];
+
+/** Who plays each part, in the order above, on the land, under the sea, in the sky and under the ground. */
+const CASTS: Record<'land' | 'sea' | 'sky' | 'cave', readonly [id: SpeciesId, name: string, plural: string, aloft: number][]> = {
+  land: ROLES.map((r) => [r, LAND[r].name, LAND[r].plural, 0]),
+  sea: [['silverfin', 'Silverfin', 'silverfins', 2.4], ['manta', 'Manta', 'mantas', 4.5], ['turtle', 'Turtle', 'turtles', 3], ['eel', 'Eel', 'eels', 0.7], ['shark', 'Shark', 'sharks', 4], ['longneck', 'Longneck', 'longnecks', 7]],
+  sky: [['puffling', 'Puffling', 'pufflings', 1.6], ['cloudram', 'Cloudram', 'cloudrams', 0], ['drifter', 'Drifter', 'drifters', 6], ['falcon', 'Falcon', 'falcons', 10], ['gryphon', 'Gryphon', 'gryphons', 8], ['roc', 'Roc', 'rocs', 17]],
+  cave: [['glowmoth', 'Glowmoth', 'glowmoths', 2.2], ['stoneback', 'Stoneback', 'stonebacks', 0], ['digger', 'Digger', 'diggers', 0], ['bat', 'Bat', 'bats', 6], ['stalker', 'Stalker', 'stalkers', 0], ['wyrm', 'Wyrm', 'wyrms', 0.05]],
+};
+
+/** Every web is the one that was tuned on land, with other animals in it. */
+export const SPECIES = Object.fromEntries(
+  Object.values(CASTS).flatMap((cast) =>
+    cast.map(([id, name, plural, aloft], i): [SpeciesId, Species] => {
+      const like = LAND[ROLES[i]];
+      return [id, { ...like, id, role: ROLES[i], name, plural, aloft, ...(id === 'eel' && { radius: 0.9 }), prey: like.prey.map((p) => cast[ROLES.indexOf(p as Role)][0]) }];
+    }),
+  ),
+) as Record<SpeciesId, Species>;
 export const SPECIES_IDS = Object.keys(SPECIES) as SpeciesId[];
+
+const ELSEWHERE: Record<string, keyof typeof CASTS> = { abyss: 'sea', aerie: 'sky', under: 'cave' };
+/** The animals of a realm. */
+export const faunaOf = (realm: string): SpeciesId[] => CASTS[ELSEWHERE[realm] ?? 'land'].map(([id]) => id);
 
 /** The ground the animals live on, and what else is on it. */
 export interface Habitat {
@@ -60,6 +94,8 @@ export interface Habitat {
   radius: number;
   /** How well grass grows, 0…1. */
   fertility: number;
+  /** Who lives here (the animals of the land, if not said). */
+  fauna?: readonly SpeciesId[];
   /** Keep a body of radius r out of anything solid. */
   pushOut(p: { x: number; z: number }, r: number): void;
   /** Ripe berries within reach: takes up to n and returns how many. */
@@ -137,9 +173,11 @@ export class Ecology {
   private readonly missing = new Map<SpeciesId, number>();
   private growT = 0;
   private readonly crowded = new Set<SpeciesId>();
+  readonly fauna: readonly SpeciesId[];
 
   constructor(readonly land: Habitat, private readonly rand: () => number = Math.random, counts?: Partial<Record<SpeciesId, number>>) {
-    for (const id of SPECIES_IDS) {
+    this.fauna = land.fauna ?? ROLES;
+    for (const id of this.fauna) {
       const sp = SPECIES[id];
       const n = counts ? Math.max(0, Math.min(sp.cap, Math.round(Number(counts[id]) || 0))) : Math.round(sp.start * (0.45 + 0.75 * land.fertility));
       for (let i = 0; i < n; i++) {
@@ -157,7 +195,7 @@ export class Ecology {
   }
 
   counts(): Record<SpeciesId, number> {
-    const out = Object.fromEntries(SPECIES_IDS.map((s) => [s, 0])) as Record<SpeciesId, number>;
+    const out = Object.fromEntries(this.fauna.map((s) => [s, 0])) as Record<SpeciesId, number>;
     for (const a of this.animals) out[a.sp.id]++;
     return out;
   }
@@ -230,7 +268,7 @@ export class Ecology {
     const now = this.counts();
     const living = (sp: Species) =>
       sp.prey.length ? sp.prey.reduce((s, p) => s + now[p] * SPECIES[p].meat, 0) > (sp.berries ? 2 : 2.4) : this.pasture > 0.35;
-    for (const id of SPECIES_IDS) {
+    for (const id of this.fauna) {
       const sp = SPECIES[id];
       if (now[id]) {
         this.missing.delete(id);
@@ -249,7 +287,7 @@ export class Ecology {
       }
       this.missing.set(id, t + dt);
       if (t < 150 || !living(sp) || this.rand() > dt / 60) continue;
-      this.arrive(sp, sp.id === 'rabbit' ? 4 : 2);
+      this.arrive(sp, sp.role === 'rabbit' ? 4 : 2);
       this.news.push({ kind: 'returned', species: sp });
     }
   }
@@ -351,7 +389,7 @@ export class Ecology {
     this.move(a, near ? a.sp.run * (0.7 + 0.3 * Math.min(1, a.wind * 2)) : a.sp.walk * 1.4, dt);
     if (Math.hypot(t.x - a.x, t.z - a.z) < a.sp.radius + t.sp.radius + 0.5) {
       // The young, the old and the weak are easiest; boar turn and fight.
-      const p = 0.5 + 0.25 * (1 - t.energy) + (sizeOf(t) < 0.8 ? 0.2 : 0) - (t.sp.id === 'boar' ? 0.15 : 0);
+      const p = 0.5 + 0.25 * (1 - t.energy) + (sizeOf(t) < 0.8 ? 0.2 : 0) - (t.sp.role === 'boar' ? 0.15 : 0);
       if (this.rand() < p) {
         this.tally.hunted++;
         const c = this.fall(t);
@@ -525,7 +563,7 @@ export class Ecology {
         best = q;
       }
     }
-    return best ?? this.land.person?.(a.x, a.z, a.sp.id === 'boar' ? 3.5 : 6) ?? null;
+    return best ?? this.land.person?.(a.x, a.z, a.sp.role === 'boar' ? 3.5 : 6) ?? null;
   }
 
   private nearest<T extends { x: number; z: number }>(list: readonly T[], a: Animal, range: number, ok: (q: T) => boolean): T | null {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Rig } from './character';
 import type { RaceDef } from './races';
 import { model } from '../drawing/models';
+import { wings } from './wings';
 
 /** The parts of the simple citizen body that a race reshapes (see buildLite in lite.ts). */
 export interface LiteParts {
@@ -110,15 +111,25 @@ function features(h: Head, race: RaceDef, skin: number, rand: () => number): voi
         break;
       }
     }
+    if (race.id === 'merfolk') {
+      // Three rays of a fin at each cheek.
+      for (let k = 0; k < 3; k++) {
+        const ray = spike(h, [s * 0.88, 0.2 - k * 0.3, -0.1], [s, 0.55 - k * 0.6, -0.75], 1.15 - k * 0.2, 0.22, mat(k % 2 ? 0x2a6a80 : 0x3a8a98, { rough: 0.35 }));
+        ray.scale.z *= 0.3;
+      }
+    } else if (race.id === 'skyfolk') {
+      for (let k = 0; k < 2; k++) spike(h, [s * 0.86, 0.25 + k * 0.25, -0.15], [s * 0.7, 0.8, -0.9], 1 - k * 0.2, 0.2, mat(k ? 0xf4ece0 : 0xe0a884, { rough: 0.9 })).scale.x *= 0.4;
+    } else if (race.id === 'deepfolk') spike(h, [s * 0.85, 0.05, -0.05], [s, 0.35, -0.15], 1.35, 0.46, skinM).scale.z *= 0.35;
     // Bare-headed citizens: some peoples' eyes catch the light.
-    if (!h.hooded && (race.id === 'demon' || race.id === 'troll')) {
-      const eye = new THREE.Mesh(GEO.eye, mat(race.id === 'demon' ? 0xff3a1a : 0xffd24a, { glow: true }));
+    if (!h.hooded && (race.id === 'demon' || race.id === 'troll' || race.id === 'deepfolk')) {
+      const eye = new THREE.Mesh(GEO.eye, mat(race.id === 'demon' ? 0xff3a1a : race.id === 'deepfolk' ? 0x9cf0c0 : 0xffd24a, { glow: true }));
       eye.scale.setScalar(0.11 * h.R);
       eye.position.set(s * 0.36, 0.12, 0.9).multiplyScalar(h.R).add(h.c);
       h.parent.add(eye);
     }
   }
   if (race.id === 'dwarf') spike(h, [0, -0.05, 0.62], [0, -1, 0.22], 1.6, 0.78, mat(HAIR[Math.floor(rand() * HAIR.length)], { rough: 0.9 }), 'race_beard');
+  if (race.id === 'merfolk') spike(h, [0, h.hooded ? 1.05 : 0.8, -0.25], [0, 0.9, -0.8], 1.3, 0.5, mat(0x3a8a98, { rough: 0.35 })).scale.x *= 0.2;
   if (race.id === 'troll') spike(h, [0, -0.1, 0.85], [0, -0.3, 1], 0.75, 0.28, skinM);
 }
 
@@ -131,6 +142,9 @@ function shape(race: RaceDef) {
     case 'orc': return { ly: 1, lw: 1.12, aw: 1.18, al: 1.05, chest: 1.28, head: 1.12, lean: 0.1 };
     case 'troll': return { ly: 0.92, lw: 1.25, aw: 1.25, al: 1.3, chest: 1.2, head: 1.1, lean: 0.32 };
     case 'demon': return { ly: 1.02, lw: 1, aw: 1.02, al: 1, chest: 1.05, head: 1, lean: 0.02 };
+    case 'merfolk': return { ly: 1.03, lw: 0.95, aw: 0.95, al: 1.05, chest: 0.95, head: 0.97, lean: 0 };
+    case 'skyfolk': return { ly: 1.05, lw: 0.92, aw: 0.92, al: 1.02, chest: 0.92, head: 0.96, lean: 0 };
+    case 'deepfolk': return { ly: 0.82, lw: 1.1, aw: 1.08, al: 1.08, chest: 1.08, head: 1.1, lean: 0.12 };
     default: return null;
   }
 }
@@ -165,6 +179,7 @@ export function dressRig(r: Rig, race: RaceDef, skin: number, rand: () => number
     r.lean = s.lean;
   }
   features({ parent: r.head, c: new THREE.Vector3(0, 0.12, 0), R: 0.13, hooded: true }, race, skin, rand);
+  if (race.id === 'skyfolk') r.torso.add(wings(0.36, -0.17, 0.62));
   return { tail: race.id === 'demon' ? tail(r.body, -0.02, -0.15, skin) : null };
 }
 

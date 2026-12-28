@@ -1,7 +1,7 @@
 /**
  * What carries people between realms. On land: horses, but also elven stags, war boars, flying
  * carpets, dwarven steam wagons, sky-cycles and carts of bone, by the traveller's people and
- * craft. At sea: small sailing ships, swan boats, paddle steamers and skiffs of living crystal.
+ * craft. To the realms apart: gryphons and balloons, great turtles, and carts on a rail. At sea: small sailing ships, swan boats, paddle steamers and skiffs of living crystal.
  *
  * Horses, stags and boars are the animals of creatures.ts. The small ship comes from the part
  * library (land.glb); without it its riders glide along on a glowing disc. The rest are built
@@ -17,20 +17,25 @@ import { surfaced } from '../drawing/surfaces';
 
 export type LandRide = 'horse' | 'stag' | 'boar' | 'carpet' | 'steam' | 'cycle' | 'bones';
 export type SeaRide = 'sloop' | 'swan' | 'paddle' | 'crystal';
+/** To and from the realms no road leads to: through the air, down to the sea bed, and under the ground. */
+type FarRide = 'gryphon' | 'balloon' | 'turtle' | 'cart';
+type AnyRide = LandRide | SeaRide | FarRide;
 
 const COATS = [0x5a3a24, 0x3a2618, 0x8a6a48, 0x2a2422, 0xb09a80, 0x74492c];
 /** Animals to ride: their model, its size, and their coat if they come in several colours. */
-const MOUNTS: Partial<Record<LandRide | SeaRide, { body: string; size: number; coats?: number[] }>> = {
+const MOUNTS: Partial<Record<AnyRide, { body: string; size: number; coats?: number[] }>> = {
   horse: { body: 'horse', size: 1, coats: COATS },
   stag: { body: 'stag', size: 1.25 },
   boar: { body: 'hog', size: 1 },
+  gryphon: { body: 'gryphon', size: 1.5 },
+  turtle: { body: 'turtle', size: 2.3 },
 };
 let hull: THREE.MeshStandardMaterial | null = null;
 let rig: THREE.MeshStandardMaterial | null = null;
 const cloth = new THREE.MeshStandardMaterial({ color: 0xe6dcc4, roughness: 0.95, side: THREE.DoubleSide });
 
 /** Height of the traveller's feet above the road or the water, and whether they sit astride. */
-const SEATS: Record<LandRide | SeaRide, { up: number; astride: boolean }> = {
+const SEATS: Record<AnyRide, { up: number; astride: boolean }> = {
   horse: { up: 0.56, astride: true },
   stag: { up: 0.68, astride: true },
   boar: { up: 0.42, astride: true },
@@ -42,13 +47,17 @@ const SEATS: Record<LandRide | SeaRide, { up: number; astride: boolean }> = {
   swan: { up: 0.5, astride: false },
   paddle: { up: 0.75, astride: false },
   crystal: { up: 0.5, astride: false },
+  gryphon: { up: 0.98, astride: true },
+  balloon: { up: 0.3, astride: false },
+  turtle: { up: 1.24, astride: false },
+  cart: { up: 0.62, astride: false },
 };
 
 /**
  * What someone travels by. `standing`: their body cannot sit astride, so they need something to
  * stand or sit in.
  */
-export function rideFor(race: string, craft: string | null, id: number, standing: boolean): { land: LandRide; sea: SeaRide } {
+export function rideFor(race: string, craft: string | null, id: number, standing: boolean): { land: LandRide; sea: SeaRide; air: 'gryphon' | 'balloon' } {
   const sea: SeaRide = craft === 'engineer' || race === 'dwarf' ? 'paddle'
     : craft === 'arcane' || craft === 'psychic' || craft === 'phantom' ? 'crystal'
     : race === 'elf' || race === 'halfelf' ? 'swan' : 'sloop';
@@ -61,7 +70,7 @@ export function rideFor(race: string, craft: string | null, id: number, standing
   else if (race === 'orc' || race === 'troll') land = 'boar';
   else land = id % 3 ? 'horse' : id % 2 ? 'cycle' : 'stag';
   if (standing && SEATS[land].astride) land = race === 'orc' || race === 'troll' ? 'bones' : id % 2 ? 'carpet' : 'steam';
-  return { land, sea };
+  return { land, sea, air: standing || craft === 'engineer' ? 'balloon' : 'gryphon' };
 }
 
 const BRASS = 0xc09040;
@@ -69,7 +78,7 @@ const IRON = 0x3a3e46;
 const WOOD = 0x6a4a30;
 
 /** Built rides: painted body, glowing parts, and a part that spins (wheels). */
-const BUILT: Partial<Record<LandRide | SeaRide, { body: (s: Sculpt) => void; glow?: (s: Sculpt) => void; part?: (s: Sculpt) => void; at?: [number, number, number][] }>> = {
+const BUILT: Partial<Record<AnyRide, { body: (s: Sculpt) => void; glow?: (s: Sculpt) => void; part?: (s: Sculpt) => void; at?: [number, number, number][] }>> = {
   carpet: {
     body: (s) => {
       const g = (w: number, l: number, y: number) => {
@@ -158,6 +167,34 @@ const BUILT: Partial<Record<LandRide | SeaRide, { body: (s: Sculpt) => void; glo
     },
     glow: (s) => s.add(new THREE.CircleGeometry(1.45, 3), 0x7ab8ff, [0, 2.6, 0.3], [0, 0.15, Math.PI / 2], [1.5, 0.8, 1], 0.9).gem(0.2, 0xd0f0ff, [0, 4.6, 0.3], [0.8, 1.8, 0.8], undefined, 3).rod(0.03, 0.03, 4, 0xbfe0ff, [0, 2.4, 0.3], [0, 0, 0], 5, 1.6),
   },
+  balloon: {
+    body: (s) => {
+      // The gores of the bag, two colours by turns.
+      for (let k = 0; k < 12; k++) s.add(new THREE.SphereGeometry(2.3, 3, 14, (k / 12) * Math.PI * 2, Math.PI / 6, 0, Math.PI * 0.86), k % 2 ? 0xf0e4d0 : 0x4a8ac0, [0, 6.1, 0], [0, 0, 0], [1, 1.18, 1]);
+      s.ring(1, 0.07, BRASS, [0, 3.55, 0], [Math.PI / 2, 0, 0], 1, 20).ball(0.2, BRASS, [0, 8.85, 0], 1, 1, 8);
+      s.rod(0.72, 0.6, 0.86, 0x9a7044, [0, 0.62, 0], undefined, 14).rod(0.66, 0.66, 0.06, 0x5e4426, [0, 0.27, 0], undefined, 14).ring(0.73, 0.07, 0x6a4a2a, [0, 1.06, 0], [Math.PI / 2, 0, 0], 1, 20);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        s.tube([[Math.cos(a) * 0.72, 1.05, Math.sin(a) * 0.72], [Math.cos(a) * 0.95, 3.55, Math.sin(a) * 0.95]], 0.018, 0x3a2c1e, 4);
+        s.ball(0.12, 0xa8885a, [Math.cos(a + 0.5) * 0.78, 0.62, Math.sin(a + 0.5) * 0.78], [1, 1.5, 1], 1, 6);
+      }
+      s.rod(0.14, 0.1, 0.3, IRON, [0, 2.75, 0], undefined, 8);
+    },
+    glow: (s) => s.rod(0, 0.13, 0.7, 0xffa040, [0, 3.2, 0], undefined, 8, 2.6),
+  },
+  cart: {
+    body: (s) => {
+      s.box([1.35, 0.12, 1.9], IRON, [0, 0.55, 0]).box([1.5, 0.75, 0.1], 0x7a5230, [0, 0.98, 1], [-0.18, 0, 0]).box([1.5, 0.75, 0.1], 0x7a5230, [0, 0.98, -1], [0.18, 0, 0]);
+      for (const x of [-1, 1]) {
+        s.box([0.1, 0.75, 2.1], 0x7a5230, [x * 0.74, 0.98, 0], [0, 0, x * -0.16]).box([0.14, 0.09, 2.3], IRON, [x * 0.8, 1.36, 0]);
+        for (const z of [-0.7, 0.7]) s.box([0.13, 0.85, 0.09], IRON, [x * 0.77, 0.98, z], [0, 0, x * -0.16]);
+      }
+      s.tube([[0, 1.3, 1.08], [0, 1.9, 1.3], [0, 2.15, 1.65]], 0.04, IRON, 5);
+    },
+    glow: (s) => s.ball(0.17, 0xffd080, [0, 2, 1.7], [1, 1.25, 1], 3, 8),
+    part: (s) => s.rod(0.27, 0.27, 0.1, IRON, [0, 0, 0], [0, 0, Math.PI / 2], 14).rod(0.08, 0.08, 0.16, BRASS, [0, 0, 0], [0, 0, Math.PI / 2], 8),
+    at: [[0.62, 0.27, 0.62], [-0.62, 0.27, 0.62], [0.62, 0.27, -0.62], [-0.62, 0.27, -0.62]],
+  },
 };
 
 /** One of every ride, to be drawn once while loading so that none is built mid-journey. */
@@ -166,8 +203,8 @@ export function everyRide(): THREE.Group {
   for (const land of ['horse', 'stag', 'boar', 'carpet', 'steam', 'cycle', 'bones'] as const) {
     for (const sea of ['sloop', 'swan', 'paddle', 'crystal'] as const) {
       if (sea !== 'sloop' && land !== 'horse') continue;
-      const r = new Ride(0, 0xffffff, { land, sea });
-      r.set('sea');
+      const r = new Ride(0, 0xffffff, { land, sea, air: land === 'stag' ? 'balloon' : 'gryphon' });
+      for (const way of ['sea', 'air', 'dive', 'shaft'] as const) r.set(way);
       g.add(r.group);
     }
   }
@@ -178,16 +215,16 @@ interface Built {
   group: THREE.Group;
   /** Wheels. */
   parts: THREE.Object3D[];
-  animal?: { pose: Pose; hip: number; set(p: Pose): void };
+  animal?: { pose: Pose; hip: number; afloat: boolean; set(p: Pose): void };
 }
 
 export class Ride {
   readonly group = new THREE.Group();
-  private readonly made = new Map<LandRide | SeaRide, Built>();
+  private readonly made = new Map<AnyRide, Built>();
   private phase = Math.random() * 6;
-  private kind: LandRide | SeaRide;
+  private kind: AnyRide;
 
-  constructor(private readonly id: number, private readonly color: THREE.ColorRepresentation, private readonly use: { land: LandRide; sea: SeaRide }) {
+  constructor(private readonly id: number, private readonly color: THREE.ColorRepresentation, private readonly use: { land: LandRide; sea: SeaRide; air: 'gryphon' | 'balloon' }) {
     this.kind = use.land;
     this.set('road');
   }
@@ -202,7 +239,7 @@ export class Ride {
   }
 
   set(way: Way): void {
-    this.kind = way === 'sea' ? this.use.sea : this.use.land;
+    this.kind = way === 'sea' ? this.use.sea : way === 'air' ? this.use.air : way === 'dive' ? 'turtle' : way === 'shaft' ? 'cart' : this.use.land;
     let m = this.made.get(this.kind);
     if (!m) {
       m = this.build(this.kind);
@@ -212,7 +249,7 @@ export class Ride {
     for (const o of this.made.values()) o.group.visible = o === m;
   }
 
-  private build(kind: LandRide | SeaRide): Built {
+  private build(kind: AnyRide): Built {
     const g = new THREE.Group();
     const parts: THREE.Object3D[] = [];
     const mount = MOUNTS[kind];
@@ -226,7 +263,7 @@ export class Ride {
       g.add(m);
       const pose: Pose = { phase: this.phase, swing: 0, gallop: 0, head: 0, turn: 0, lie: 0, seed: (this.id * 0.618) % 1, gaze: 0 };
       set(pose);
-      return { group: g, parts, animal: { pose, hip: body.hip * mount.size, set } };
+      return { group: g, parts, animal: { pose, hip: body.hip * mount.size, afloat: !!body.motion, set } };
     }
     const b = BUILT[kind];
     if (b) {
@@ -264,6 +301,15 @@ export class Ride {
     if (animal) {
       const { pose, hip } = animal;
       const ease = 1 - Math.exp(-dt * 4);
+      if (animal.afloat) {
+        // Beat, beat, and glide.
+        const beat = 0.35 + 0.65 * THREE.MathUtils.smoothstep(Math.sin(this.phase * 0.12), -0.3, 0.4);
+        pose.swing += (beat - pose.swing) * ease;
+        pose.phase += dt * (this.kind === 'turtle' ? 3.2 : 6.5) * (0.6 + 0.4 * pose.swing);
+        animal.set(pose);
+        g.position.y = -Math.sin(pose.phase) * 0.12 * pose.swing;
+        return;
+      }
       const running = THREE.MathUtils.smoothstep(speed, 3, 7);
       pose.gallop += (running - pose.gallop) * ease;
       pose.swing += ((speed > 0.1 ? 0.38 + running * 0.36 : 0) - pose.swing) * ease;
@@ -274,7 +320,10 @@ export class Ride {
       return;
     }
     const p = this.phase;
-    if (this.kind === this.use.sea) {
+    if (this.kind === 'balloon') {
+      g.rotation.z = Math.sin(p * 0.11) * 0.05;
+      g.rotation.x = Math.sin(p * 0.09 + 2) * 0.05;
+    } else if (this.kind === this.use.sea) {
       g.rotation.z = Math.sin(p * 0.16) * 0.06;
       g.rotation.x = Math.sin(p * 0.21 + 1) * 0.035;
       g.position.y = Math.sin(p * 0.13) * 0.12;

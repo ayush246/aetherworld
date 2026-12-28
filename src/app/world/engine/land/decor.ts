@@ -191,6 +191,9 @@ const PLANS: Record<string, [string, number][]> = {
   circuit: [['orrery', 1], ['crystals', 4], ['runes', 1]],
   shatter: [['nest', 2], ['crystals', 5], ['runes', 1]],
   wild: [['mushrooms', 5], ['blooms', 5], ['nest', 1], ['runes', 1]],
+  abyss: [['bones', 2], ['guardian', 2], ['runes', 1]],
+  aerie: [['orrery', 1], ['nest', 2], ['blooms', 3], ['well', 1]],
+  under: [['crystals', 5], ['mushrooms', 6], ['runes', 1]],
 };
 
 /** A rounded lump with flat faces, like the world's own trees. */
@@ -349,7 +352,7 @@ export class Decor {
       const id = holder?.id ?? 'none';
       if (id === f.id) continue;
       f.id = id;
-      const c = factionById(id)?.color ?? 0x3a8ea8;
+      const c = factionById(id)?.color ?? (f.realm.def.place ? f.realm.def.color : 0x3a8ea8);
       f.mat.color.set(c);
       f.mat.emissive.set(c).multiplyScalar(0.12);
     }

@@ -12,7 +12,7 @@ import type { Realm } from '../land/realm';
 import { lengthOf, type Point } from '../land/trails';
 import type { Postern, Wilds } from '../land/wilds';
 import { clamp } from '../maths';
-import type { Animal, SpeciesId } from '../nature/ecology';
+import type { Animal, Role } from '../nature/ecology';
 import { beginEat, setCarry } from '../people/errands';
 import type { Person } from '../people/people';
 import { FOR, type Motive } from '../people/renown';
@@ -59,7 +59,7 @@ export interface Venture {
 }
 
 /** Meals on each kind of game, coins for its hide, fame for bringing it down, and how many must be left. */
-const GAME: Partial<Record<SpeciesId, [meals: number, coins: number, fame: number, least: number]>> = {
+const GAME: Partial<Record<Role, [meals: number, coins: number, fame: number, least: number]>> = {
   rabbit: [1, 0, 0, 8], deer: [5, 2, 1, 6], boar: [4, 2, 2, 5], fox: [0, 3, 1, 5], wolf: [1, 5, 4, 5], bear: [6, 9, 10, 3],
 };
 /** The longest anybody walks across country, metres. */
@@ -183,8 +183,8 @@ export class Ventures {
     let best: Animal | null = null;
     let bs = 0;
     for (const a of eco.animals) {
-      const g = GAME[a.sp.id];
-      if (!g || !a.alive || left[a.sp.id] < g[3] || (!p.isWielder && (a.sp.id === 'bear' || a.sp.id === 'wolf'))) continue;
+      const g = GAME[a.sp.role];
+      if (!g || !a.alive || left[a.sp.id] < g[3] || (!p.isWielder && (a.sp.role === 'bear' || a.sp.role === 'wolf'))) continue;
       const s = (1 + g[0] + (greedy ? g[1] + g[2] : 0)) / (25 + Math.hypot(a.x - p.pos.x, a.z - p.pos.z));
       if (s > bs) {
         bs = s;
@@ -505,7 +505,7 @@ export class Ventures {
     }
     const a = v.prey;
     if (!a?.alive) {
-      if (p === v.leader) v.prey = eco.animals.find((q) => q.alive && q.sp === a?.sp && eco.count(q.sp.id) >= GAME[q.sp.id]![3]) ?? null;
+      if (p === v.leader) v.prey = eco.animals.find((q) => q.alive && q.sp === a?.sp && eco.count(q.sp.id) >= GAME[q.sp.role]![3]) ?? null;
       if (!v.prey) this.quit(p, 'Lost the trail');
       return;
     }
@@ -520,12 +520,12 @@ export class Ventures {
     v.shotAt = now + 1.7;
     this.loose(p, a);
     // The quick and the small are hard to hit; practice tells.
-    const skill = (p.isWielder ? 0.5 : 0.36) + clamp(p.fame / 600, 0, 0.2) - (a.speed > 4 ? 0.12 : 0) - (a.sp.id === 'rabbit' ? 0.08 : 0);
+    const skill = (p.isWielder ? 0.5 : 0.36) + clamp(p.fame / 600, 0, 0.2) - (a.speed > 4 ? 0.12 : 0) - (a.sp.role === 'rabbit' ? 0.08 : 0);
     if (Math.random() > skill) return;
     sim.later(Math.min(0.5, d / 34), () => {
       if (!a.alive || v.kill) return;
       eco.slay(a);
-      const [meals, coins, fame] = GAME[a.sp.id]!;
+      const [meals, coins, fame] = GAME[a.sp.role]!;
       v.kill = new THREE.Vector3(a.x, r.height(a.x, a.z), a.z);
       v.meat = meals;
       v.stageAt = sim.time;
@@ -543,7 +543,8 @@ export class Ventures {
     p.wave = 0.6;
     if (p.camDist > 130) return;
     const from = p.center.clone().setY(p.center.y + 0.5);
-    const to = new THREE.Vector3(a.x, p.realm.height(a.x, a.z) + a.sp.radius, a.z);
+    const to = ctx.wild!.at(p.realm, a);
+    to.y += a.sp.radius;
     const mesh = new THREE.Mesh(DART, dartMat);
     const speed = 34;
     const vel = to.sub(from);
@@ -670,7 +671,7 @@ export class Ventures {
     this.stats.strays++;
     const { wilds, sim } = this;
     let near: Realm = sim.nexus;
-    for (const r of sim.realms) if (r.distToCenter(p.pos) - r.radius < near.distToCenter(p.pos) - near.radius) near = r;
+    for (const r of sim.grounded) if (r.distToCenter(p.pos) - r.radius < near.distToCenter(p.pos) - near.radius) near = r;
     const here = wilds.trails.near(p.pos.x, p.pos.z);
     const exit = here && wilds.postern(near, here, wilds.trails.country(here.x, here.z));
     const way = exit && wilds.trails.route(exit.outer, here);

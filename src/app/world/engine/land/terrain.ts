@@ -36,6 +36,9 @@ const LOOKS: Record<Theme, Look> = {
   circuit: { ground: 'asphalt_02', rock: 'dark_rock', groundTile: 7, rockTile: 9, detail: 1, relief: 0.8 },
   shatter: { ground: 'snow_02', rock: 'rock_face_03', groundTile: 8, rockTile: 11, detail: 0.8, relief: 0.8 },
   wild: { ground: 'rocky_terrain_02', rock: 'mossy_rock', groundTile: 7, rockTile: 9, detail: 0.9, relief: 0.9 },
+  abyss: { ground: 'sand_01', rock: 'mossy_rock', groundTile: 9, rockTile: 9, detail: 0.7, relief: 0.8 },
+  aerie: { ground: 'leafy_grass', rock: 'marble_rock_01', groundTile: 6, rockTile: 9, detail: 0.7, relief: 0.7 },
+  under: { ground: 'gravel_ground_01', rock: 'dark_rock', groundTile: 7, rockTile: 9, detail: 1, relief: 1 },
 };
 
 /** The texture sets the land needs. */

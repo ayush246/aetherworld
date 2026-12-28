@@ -6,7 +6,7 @@ import { SEA, SIZE } from './land/land';
 const dir = new THREE.Vector3();
 
 export function mapView(ctx: Ctx): MapView {
-  return { size: SIZE, realms: ctx.sim.realms.map(({ def }) => ({ id: def.id, name: def.name, x: def.center.x, z: def.center.z, r: def.radius })) };
+  return { size: SIZE, realms: ctx.sim.realms.map(({ def }) => ({ id: def.id, name: def.name, css: def.css, x: def.center.x, z: def.center.z, r: def.radius, place: def.place ?? null })) };
 }
 
 export function mapMarks(ctx: Ctx): MapMarks {

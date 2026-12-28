@@ -1,5 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { SPECIES, SPECIES_IDS } from '../../world/engine/nature/ecology';
+import { faunaOf, SPECIES, SPECIES_IDS } from '../../world/engine/nature/ecology';
 import { ONE } from '../look';
 import { RangePickerComponent } from '../range-picker.component';
 import { StatsApi } from '../stats-api';
@@ -30,9 +30,9 @@ export class WildlifePage {
   protected readonly realm = signal('');
   protected readonly charts = computed(() => {
     const realm = this.realm();
-    return SPECIES_IDS.map((id) => {
+    return (realm ? faunaOf(realm) : SPECIES_IDS).map((id) => {
       const k = SPECIES[id];
-      const eats = [...k.prey.map((p) => SPECIES[p].plural), ...(k.grazes ? ['grass'] : []), ...(k.berries ? ['berries'] : []), ...(k.carrion ? ['carrion'] : [])];
+      const eats = [...k.prey.map((p) => SPECIES[p].plural), ...(k.grazes ? ['whatever grows'] : []), ...(k.berries ? ['berries'] : []), ...(k.carrion ? ['carrion'] : [])];
       return {
         key: id,
         label: k.plural[0].toUpperCase() + k.plural.slice(1),

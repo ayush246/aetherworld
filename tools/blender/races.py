@@ -28,6 +28,9 @@ SWATCH = {
     'hair_brown': (0.5, 0.32, 0.17),
     'hair_red': (0.74, 0.34, 0.13),
     'hair_grey': (0.62, 0.6, 0.58),
+    'fin': (0.98, 0.52, 0.36),
+    'plume': (0.96, 0.9, 0.78),
+    'lamp': (1.0, 0.86, 0.45),
 }
 
 # name, base model, skin colour (None keeps the original), features, keep hats/helmets/hoods
@@ -47,6 +50,12 @@ VARIANTS = [
     ('troll_barbarian', 'Barbarian', (0.44, 0.54, 0.56), ['tusks_small', 'nose'], False),
     ('demon_rogue', 'Rogue_Hooded', (0.62, 0.14, 0.14), ['horns', 'tail'], True),
     ('demon_mage', 'Mage', (0.4, 0.1, 0.2), ['horns', 'tail'], False),
+    ('merfolk_mage', 'Mage', (0.3, 0.72, 0.7), ['fins', 'crest:fin'], False),
+    ('merfolk_rogue', 'Rogue', (0.36, 0.6, 0.78), ['fins', 'crest:fin'], False),
+    ('skyfolk_mage', 'Mage', (0.96, 0.84, 0.72), ['plumes'], False),
+    ('skyfolk_knight', 'Knight', (0.72, 0.52, 0.42), ['plumes'], False),
+    ('deepfolk_barbarian', 'Barbarian', (0.74, 0.68, 0.86), ['ears_wide', 'nose'], False),
+    ('deepfolk_rogue', 'Rogue', (0.62, 0.7, 0.8), ['ears_wide', 'nose'], False),
 ]
 
 HATS = ('_Hat', '_Helmet')
@@ -164,6 +173,19 @@ def build(name, base, skin, features, keep_hat):
                 made.append(cone(f'tusk{s}', (c.x + s * hw * 0.32, c.y - hd * 0.9, c.z - hh * 0.45), (s * 0.25, -0.35, 1), ln, hw * 0.1, swatch_uv(img, 'ivory'), 'head', arm, mat))
             elif kind == 'horns':
                 made.append(cone(f'horn{s}', (c.x + s * hw * 0.42, c.y + hd * 0.05, c.z + hh * 0.72), (s * 0.55, 0.45, 1), hh * 0.7, hw * 0.14, swatch_uv(img, 'horn'), 'head', arm, mat))
+            elif kind == 'fins':
+                # Three rays, spread like a fish's fin behind each cheek.
+                for i, (up, ln) in enumerate(((0.9, 0.62), (0.25, 0.72), (-0.4, 0.5))):
+                    made.append(cone(f'fin{s}{i}', (c.x + s * hw * 0.88, c.y + hd * 0.05, c.z + hh * (0.08 + 0.12 * (1 - i))), (s, 0.7, up), hw * ln, hw * 0.13, swatch_uv(img, 'fin'), 'head', arm, mat, 5))
+            elif kind == 'ears_wide':
+                made.append(cone(f'ear{s}', (c.x + s * hw * 0.84, c.y + hd * 0.05, c.z + hh * 0.05), (s, 0.25, 0.28), hw * 0.75, hw * 0.3, swatch_uv(img, 'skin'), 'head', arm, mat))
+            elif kind == 'plumes':
+                for i, (x, y, z, ln) in enumerate(((0.8, 0.55, 0.35, 0.6), (0.55, 0.8, 0.7, 0.75), (0.2, 0.75, 1.0, 0.8))):
+                    made.append(cone(f'plume{s}{i}', (c.x + s * hw * x * 0.85, c.y + hd * y * 0.55, c.z + hh * z * 0.75), (s * x, y + 0.5, z), hw * ln, hw * 0.12, swatch_uv(img, 'plume'), 'head', arm, mat, 5))
+        if kind == 'crest':
+            for i in range(5):
+                t = i / 4
+                made.append(cone(f'crest{i}', (c.x, c.y + hd * (-0.45 + 1.3 * t), c.z + hh * (0.86 - 0.55 * t * t)), (0, 0.7 + t * 0.6, 1 - t * 0.6), hh * (0.5 - 0.12 * t), hw * 0.14, swatch_uv(img, col), 'head', arm, mat, 4))
         if kind == 'nose':
             made.append(cone('nose', (c.x, c.y - hd * 0.85, c.z - hh * 0.05), (0, -1, -0.25), hd * 0.42, hw * 0.14, swatch_uv(img, 'skin'), 'head', arm, mat))
         elif kind == 'beard':

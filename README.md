@@ -1,39 +1,76 @@
 # Aetherfall
 
-A living 3D world that runs itself, in the browser. More than three hundred people live, travel, build and fight across eleven realms, and you watch. You are an observer: you don't control anyone, and nobody is waiting for you.
+**A living 3D world that runs itself.** About four hundred people live, travel, build and fight across fourteen realms: on the land, under the sea, above the clouds and below the ground. You watch. You are an observer: you don't control anyone, and nobody is waiting for you.
 
-Built with Angular and three.js.
+![Aetherfall from the air](docs/pictures/aetherfall.jpg)
+
+Built with Angular and three.js. Runs in the browser, or as a program of its own on Windows.
+
+[What happens in it](#what-happens-in-it) · [The realms](#the-realms) · [Getting started](#getting-started) · [Controls](#controls) · [Statistics](#statistics) · [Your save](#your-save) · [Development](#development)
+
+## Three realms off the map
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/pictures/tidefall-deep.jpg" alt="Tidefall Deep: coral, kelp and jellyfish round a town on the sea bed"></td>
+    <td width="33%"><img src="docs/pictures/cloudreach-aerie.jpg" alt="Cloudreach Aerie: a floating island of blossom trees and white columns"></td>
+    <td width="33%"><img src="docs/pictures/glimmerdeep.jpg" alt="Glimmerdeep: giant mushrooms and glowing crystals in a cavern"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Tidefall Deep</b>, beneath the waves. Merfolk keep the Pearl Stage and an inn in a drowned bell. Visitors from the land wear their air in a glass bubble. Mantas and turtles graze, sharks and a longneck hunt.</td>
+    <td valign="top"><b>Cloudreach Aerie</b>, above the clouds. The winged skyfolk live among blossom trees, and waterfalls run off the edge. Gryphons and rocs circle over herds of cloudrams.</td>
+    <td valign="top"><b>Glimmerdeep</b>, under the roots. Deepfolk live among giant mushrooms by the light of a crystal in the roof. Stalkers and a wyrm hunt in the dark. The way in is the Maw, a hollow rock out at sea.</td>
+  </tr>
+</table>
+
+People get there and back by turtle, by gryphon or balloon, and by cart on the deep rail.
 
 ## What happens in it
 
-- **Eleven realms, one world.** Seas, mountains, rivers and cities, joined by roads and shipping lanes, with weather and a day and night cycle.
-- **Factions.** Five powers hold two realms each. Tension grows into war, warbands march and storm realms, and wars end in truces. A captured realm rises against its new rulers sooner if they are weak, hated or let it go hungry.
+- **Fourteen realms, one world.** Seas, mountains, rivers and cities, joined by roads, shipping lanes and flyways, with weather and a day and night cycle.
+- **Factions.** Five powers start with two realms each. Tension grows into war, warbands march and storm realms, and wars end in truces. A captured realm rises against its new rulers sooner if they are weak, hated or let it go hungry.
 - **Fighters.** Ten disciplines, each with its own weapons and powers. Fighters use small neural networks for their tactics, and each discipline goes on learning new habits from the spars it wins and loses. What drives them is money, fame, adventure or staying alive: there is a bounty on every enemy, spars can be fought for a stake, and winnings go on healing draughts and better arms. The hurt, hungry or recently beaten play it safe.
 - **Becoming a fighter.** Townspeople can take up training, practise with a wooden sword between their other business, and in time join a discipline for good.
 - **Ventures.** People leave the road and cross open country on their own account. They hunt for the larder, raid outlaw camps and Hollow lairs for the hoard, look for old places, or simply walk to the next realm over the hills. Not every party comes back.
 - **Minds of their own.** Everyone has a character, skills, memories, friends and rivals. They choose what they want and work out how to get it from what is at hand: cook a feast, steal a gem, teach a friend, get even, plant a garden, blow up a nest, make peace, found a fellowship.
-- **Places to go.** Every realm has some of these: arenas, theatres, taverns, shops, market halls, meeting halls and fairs, 36 in all. People earn coins and spend them on goods, meals and carousel rides. They keep shop, put on plays and music, give talks, and fill the seats when two fighters meet in the ring.
+- **Places to go.** Every realm has some of these: arenas, theatres, taverns, shops, market halls, meeting halls and fairs, 45 in all. People earn coins and spend them on goods, meals and carousel rides. They keep shop, put on plays and music, give talks, and fill the seats when two fighters meet in the ring.
 - **Things.** Logs, stones, food, kegs, seeds and more behave by what they are made of: they burn, float, stack, roll, cook, grow or explode. People and you use the same ones.
-- **Wildlife.** Rabbits, deer, boar, foxes, wolves and bears graze, hunt, starve and breed, so their numbers rise and fall.
+- **Wildlife.** Rabbits, deer, boar, foxes, wolves and bears graze, hunt, starve and breed, so their numbers rise and fall. The sea, the sky and the cavern each have six animals and a food web of their own.
 - **Pirates.** They rob travellers, shell ports and carry the loot home to Skull Cove, while each faction's warship hunts them.
 - **The Hollow and the outlaws.** The Hollow pour out of rifts in squads with their own way of fighting: swarms, hunting packs, shield walls, covens, siege bands, and now and then a tyrant with its court. Outlaws hold camps in the open country. Both sometimes march on a realm.
-- **Peoples.** Humans, elves, half-elves, dwarves, orcs, trolls, demons and the Risen, who settle, gather, build and travel by horse, flying carpet, steam wagon, swan boat and more.
+- **Peoples.** Humans, elves, half-elves, dwarves, orcs, trolls, demons, merfolk, skyfolk, deepfolk and the Risen, who settle, gather, build and travel by horse, flying carpet, steam wagon, swan boat, gryphon and more.
 
 The world is saved as it runs. When you come back, it writes the history of what happened while you were away, up to four hours' worth.
 
-| Realm            | Discipline | First held by  |
-| ---------------- | ---------- | -------------- |
-| The Nexus        | none       | nobody         |
-| Ember Wastes     | Elemental  | Cinder Pact    |
-| Shatterpeak      | Seismic    | Cinder Pact    |
-| Starweave Grove  | Arcane     | Verdant Accord |
-| Wildheart Vale   | Wildcaller | Verdant Accord |
-| Iron Foundry     | Engineer   | Iron Concord   |
-| Aegis Citadel    | Bastion    | Iron Concord   |
-| Umbral Reach     | Void       | Veiled Court   |
-| Mirage Expanse   | Phantom    | Veiled Court   |
-| Mindscape Spires | Psychic    | Tempest League |
-| Velocity Circuit | Tempo      | Tempest League |
+<table>
+  <tr>
+    <td width="50%"><img src="docs/pictures/battle.jpg" alt="Fighters against the Hollow"></td>
+    <td width="50%"><img src="docs/pictures/town.jpg" alt="A market town"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/pictures/venue.jpg" alt="An arena"></td>
+    <td><img src="docs/pictures/pirates.jpg" alt="Skull Cove, where the pirates live"></td>
+  </tr>
+</table>
+
+## The realms
+
+| Realm            | Where            | Discipline | First held by  |
+| ---------------- | ---------------- | ---------- | -------------- |
+| The Nexus        | land             | none       | nobody         |
+| Ember Wastes     | land             | Elemental  | Cinder Pact    |
+| Shatterpeak      | land             | Seismic    | Cinder Pact    |
+| Starweave Grove  | land             | Arcane     | Verdant Accord |
+| Wildheart Vale   | land             | Wildcaller | Verdant Accord |
+| Iron Foundry     | land             | Engineer   | Iron Concord   |
+| Aegis Citadel    | land             | Bastion    | Iron Concord   |
+| Umbral Reach     | land             | Void       | Veiled Court   |
+| Mirage Expanse   | land             | Phantom    | Veiled Court   |
+| Mindscape Spires | land             | Psychic    | Tempest League |
+| Velocity Circuit | land             | Tempo      | Tempest League |
+| Tidefall Deep    | under the sea    | several    | nobody         |
+| Cloudreach Aerie | above the clouds | several    | nobody         |
+| Glimmerdeep      | under the ground | several    | nobody         |
 
 ## Getting started
 
@@ -60,6 +97,8 @@ Run `npm run build` again after changing the code: `npm start`, `npm run app` an
 
 ## Controls
 
+![The HUD: realms, chronicle, map and controls](docs/pictures/hud.jpg)
+
 By default a director moves the camera to wherever something is happening. Take over at any time.
 
 | Key             | Action                               |
@@ -78,18 +117,20 @@ By default a director moves the camera to wherever something is happening. Take 
 | `T`             | Statistics                           |
 | `G`             | HUD options                          |
 | `H`             | Hide or show the HUD                 |
-| `1` – `0`       | Fly to a realm                       |
+| `1` – `0`       | Fly to one of the first ten realms   |
 | `V`             | Next city, lake or mountain          |
 | `Space`         | Pause time                           |
 | `+` / `−`       | Time speed                           |
 | `M`             | Mute                                 |
 | `?`             | List of keys                         |
 
-Click a realm, ship, lair (triangle, red while it is held) or party abroad (small circle) on the map, bottom left, to go there. The Ventures tab of Powers (`O`) lists who is out, what drives them and what lurks where. The Places tab shows what is on at each venue; click one to visit it. HUD options choose what is on screen, how big and how dark it is, and which news the chronicle shows.
+Click a realm, ship, lair (triangle, red while it is held) or party abroad (small circle) on the map, bottom left, to go there. Realms with a dashed ring are not on the land. The Ventures tab of Powers (`O`) lists who is out, what drives them and what lurks where. The Places tab shows what is on at each venue; click one to visit it. HUD options choose what is on screen, how big and how dark it is, and which news the chronicle shows.
 
 ## Statistics
 
 Press `T`, or open <http://localhost:4300/stats> in another window or on another screen. The world goes on behind the pages, and they update each time it is saved.
+
+![The statistics pages](docs/pictures/statistics.jpg)
 
 - **Overview:** the main numbers, how they have changed, the strongest fighters and the latest news.
 - **People:** everyone, searchable and sortable, each with a page of their own.
@@ -177,6 +218,8 @@ A `Person` is a body and its abilities. What they do with their time acts on the
 **Solid ground.** `land/ground.ts` describes the drawn ground, and everything that stands or walks asks the realm for its height (`footing()` includes steps and floors), so nothing floats or sinks. `land/venue-plan.ts` picks level, empty plots before anything else is placed, and `land/venues.ts` builds on them.
 
 **What is in the way.** Builders register the bulk of what they put up in the realm's `obstacles`. Once a realm is finished, `Realm.firm()` reads the rest straight from the models (`land/footprints.ts`), so new scenery becomes solid by itself; doors, seats and counters stay open. Walkers plan a route when something stands between them and their goal (`land/pathfind.ts`).
+
+**Realms off the land.** `land/apart.ts` defines the realms under the sea, above the clouds and under the ground, and the ways to them. `Land` is made without them, so nothing on it moves. One spot on the map can have several heights: pass about how high you are to `sim.heightAt(x, z, y)`. `nature/surroundings.ts` knows which of these places the camera is in, sets its light and mist, and leaves the rest of the world out of the picture.
 
 **Open country.** The land between the realms is one more `Realm` (`land/wilds.ts`), so walking and fighting work there as anywhere. It has no tribe, though, so check `realm.isWilds` before asking for one. `land/trails.ts` finds the way across it.
 

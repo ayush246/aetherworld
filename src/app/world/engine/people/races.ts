@@ -1,12 +1,13 @@
 /**
  * The peoples of the universe: humans, elves, half-elves, dwarves, orcs, trolls, demons and the
- * Risen (undead). Each race has its own build, colouring, names, homelands, a modest stat
+ * Risen (undead); and the merfolk, skyfolk and deepfolk of the realms beneath the waves, above the
+ * clouds and under the ground. Each race has its own build, colouring, names, homelands, a modest stat
  * profile and old friendships and feuds with the others.
  *
  * Pure data and helpers; the looks are built in race-look.ts (procedural) and risen.ts (models).
  */
 
-export type RaceId = 'human' | 'elf' | 'halfelf' | 'dwarf' | 'orc' | 'troll' | 'demon' | 'risen';
+export type RaceId = 'human' | 'elf' | 'halfelf' | 'dwarf' | 'orc' | 'troll' | 'demon' | 'risen' | 'merfolk' | 'skyfolk' | 'deepfolk';
 
 export interface RaceDef {
   id: RaceId;
@@ -117,6 +118,36 @@ export const RACES: Record<RaceId, RaceDef> = {
     },
     traits: ['Deleted once, and came back anyway.', 'Remembers nothing of its first life but a song.', 'Rises at dusk; sits very still at noon.'],
   },
+  merfolk: {
+    id: 'merfolk', name: 'Merfolk', plural: 'Merfolk', css: '#7ae8dc',
+    skins: [0x5ab0a8, 0x4a8ab0, 0x7ac0a0, 0x6a7ac0, 0x88b8b0],
+    scale: { citizen: 1.02, wielder: 1.02 }, hp: 1, speed: 1, regen: 0.3, burnResist: 0.4, nocturnal: false, model: false,
+    names: {
+      first: syll(['Ne', 'Ma', 'Thal', 'Co', 'Una', 'Ner', 'Oa', 'Sel', 'Lir', 'Mor', 'Pel', 'Isa'], ['rea', 'lis', 'dine', 'ro', 'via', 'mu', 'nna', 'phe', 'tis', 'gan']),
+      last: ['Tidecaller', 'Pearlhand', 'Saltsong', 'Undertow', 'Coralborn', 'Deepcurrent', 'Foamwright', 'Kelpstrider', 'Brineheart', 'Silverscale'],
+    },
+    traits: ['Finds the air up there thin and rather loud.', 'Tells the hour by the turn of the tide.', 'Keeps a pearl for every promise.'],
+  },
+  skyfolk: {
+    id: 'skyfolk', name: 'Skyfolk', plural: 'Skyfolk', css: '#ffd9c2',
+    skins: [0xf4dcc8, 0xe0b898, 0xb8866a, 0xd8d0e0, 0x8a6450],
+    scale: { citizen: 1.03, wielder: 1.02 }, hp: 0.92, speed: 1.1, regen: 0, burnResist: 0, nocturnal: false, model: false,
+    names: {
+      first: syll(['Ari', 'Zeph', 'Sky', 'Ala', 'Tir', 'Cir', 'Ory', 'Wren', 'Hal', 'Io', 'Ves', 'Cael'], ['ra', 'iel', 'us', 'wyn', 'ette', 'os', 'ane', 'ith', 'cy']),
+      last: ['Cloudstep', 'Featherfall', 'Highperch', 'Windreader', 'Galewing', 'Sunloft', 'Thermal', 'Farseer', 'Skylark', 'Downdraft'],
+    },
+    traits: ['Has never understood what stairs are for.', 'Reads the weather a day ahead, and says so.', 'Collects feathers, and is asked not to pull them.'],
+  },
+  deepfolk: {
+    id: 'deepfolk', name: 'Deepfolk', plural: 'Deepfolk', css: '#a8f0c8',
+    skins: [0x9a90a8, 0x7a8090, 0xb0a498, 0x8a9a88, 0x6a6478],
+    scale: { citizen: 0.9, wielder: 0.94 }, hp: 1.06, speed: 0.97, regen: 0, burnResist: 0.1, nocturnal: false, model: false,
+    names: {
+      first: syll(['Mi', 'Gla', 'Pok', 'Tun', 'Wim', 'Bry', 'Dro', 'Fli', 'Mol', 'Nib', 'Skri', 'Umb'], ['bble', 'min', 'ket', 'nel', 'dle', 'ock', 'ple', 'nt', 'wick']),
+      last: ['Lampwick', 'Underhollow', 'Gloamcap', 'Stonewhisper', 'Mossdelver', 'Dripstone', 'Glowthread', 'Farburrow', 'Blindalley', 'Quietpick'],
+    },
+    traits: ['Hears a footstep three caverns away.', 'Thinks the sky is a very high ceiling, badly kept.', 'Names every mushroom, and apologises before supper.'],
+  },
 };
 
 
@@ -138,6 +169,9 @@ export const HOMELANDS: Record<string, Partial<Record<RaceId, number>>> = {
   circuit: { human: 30, halfelf: 25, orc: 20, elf: 15, dwarf: 10 },
   shatter: { dwarf: 35, troll: 25, orc: 20, human: 15, risen: 10 },
   wild: { elf: 30, troll: 20, orc: 20, halfelf: 15, human: 15 },
+  abyss: { merfolk: 78, human: 8, elf: 8, demon: 6 },
+  aerie: { skyfolk: 78, halfelf: 12, elf: 10 },
+  under: { deepfolk: 75, dwarf: 15, troll: 10 },
 };
 
 /** A race for someone born in `realmId`. Wielders are never Risen (their bodies are models without power poses). */
@@ -167,8 +201,8 @@ export function raceName(race: RaceDef, rand: () => number = Math.random): strin
 // ------------------------------------------------------------------ relations
 
 const key = (a: RaceId, b: RaceId) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-const FEUDS = new Set([key('orc', 'elf'), key('orc', 'dwarf'), key('demon', 'human'), key('demon', 'elf'), key('troll', 'dwarf'), key('risen', 'elf'), key('demon', 'halfelf')]);
-const BONDS = new Set([key('elf', 'halfelf'), key('human', 'halfelf'), key('human', 'dwarf'), key('orc', 'troll'), key('demon', 'risen'), key('human', 'elf')]);
+const FEUDS = new Set([key('orc', 'elf'), key('orc', 'dwarf'), key('demon', 'human'), key('demon', 'elf'), key('troll', 'dwarf'), key('risen', 'elf'), key('demon', 'halfelf'), key('merfolk', 'demon'), key('skyfolk', 'troll'), key('deepfolk', 'orc')]);
+const BONDS = new Set([key('elf', 'halfelf'), key('human', 'halfelf'), key('human', 'dwarf'), key('orc', 'troll'), key('demon', 'risen'), key('human', 'elf'), key('merfolk', 'elf'), key('skyfolk', 'halfelf'), key('deepfolk', 'dwarf')]);
 
 /** +1 old friends (or kin), -1 old feud, 0 indifferent. */
 export function attitude(a: RaceId, b: RaceId): -1 | 0 | 1 {

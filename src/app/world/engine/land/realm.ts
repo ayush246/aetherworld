@@ -10,7 +10,9 @@ import { model } from '../drawing/models';
 import { footprints } from './footprints';
 import { Obstacles } from './obstacles';
 import { Reach } from './pathfind';
+import { FAR_BELOW, roofAt, SEA_LEVEL, SKIRT, skirtRise } from './place';
 import { instanced, scatter, SCENERY } from './scenery';
+import { SCENERY_APART } from './scenery-apart';
 import { Structures } from './structures';
 import { surfaced } from '../drawing/surfaces';
 import { texturedGround } from './terrain';
@@ -20,7 +22,11 @@ import { openVenues, Venue } from './venues';
 
 export type Theme =
   | 'nexus' | 'ember' | 'mind' | 'arcane' | 'forge' | 'umbra'
-  | 'citadel' | 'mirage' | 'circuit' | 'shatter' | 'wild';
+  | 'citadel' | 'mirage' | 'circuit' | 'shatter' | 'wild'
+  | 'abyss' | 'aerie' | 'under';
+
+/** Where a realm lies that is not set into the land: on the sea bed, above the clouds, or under the ground. */
+export type Place = 'sea' | 'sky' | 'cave';
 
 export interface RealmDef {
   id: Theme;
@@ -35,6 +41,9 @@ export interface RealmDef {
   /** Discipline native to this realm, null for the hub. */
   discipline: string | null;
   seed: number;
+  place?: Place;
+  /** Who fights for a realm that has no discipline of its own: one wielder of each of these. */
+  crafts?: readonly string[];
 }
 
 export interface Gate {
@@ -57,6 +66,8 @@ export class Realm {
   readonly walkRadius: number;
   readonly group = new THREE.Group();
   readonly gates: Gate[] = [];
+  /** What of it stands elsewhere: the rocks round the way down to a realm under the ground. */
+  outworks: THREE.Group | null = null;
   readonly pois: THREE.Vector3[] = [];
   shrine: THREE.Vector3;
   plaza: THREE.Vector3;
@@ -169,8 +180,19 @@ export class Realm {
       case 'wild':
         h = this.fbm(lx * 0.016, lz * 0.016) * 7;
         break;
+      case 'abyss':
+        // Ripples of sand between reefs.
+        h = this.fbm(lx * 0.017, lz * 0.017) * 6 + Math.sin(lx * 0.09 + lz * 0.05 + this.noise(lx * 0.02, lz * 0.02) * 3) * 0.5;
+        break;
+      case 'aerie':
+        h = this.fbm(lx * 0.016, lz * 0.016) * 5 + smooth(R * 0.6, 0, r) * 3;
+        break;
+      case 'under':
+        h = this.fbm(lx * 0.02, lz * 0.02) * 4 + Math.pow(1 - Math.abs(this.noise(lx * 0.016, lz * 0.016)), 5) * 5;
+        break;
     }
-    h -= smooth(R * 0.82, R, r) * 3;
+    // The land falls away at the edge; a cavern's floor climbs to its walls.
+    h -= smooth(R * 0.82, R, r) * (this.def.place === 'cave' ? -4 : 3);
     return h;
   }
 
@@ -181,6 +203,35 @@ export class Realm {
   height(x: number, z: number): number {
     if (this.outside && (x - this.center.x) ** 2 + (z - this.center.z) ** 2 > this.radius * this.radius) return this.outside(x, z);
     return this.ground(x, z);
+  }
+
+  /** Whether something at height `y` over (or under) this realm's ground is in it, and not above the sea or below the clouds. */
+  holds(y: number): boolean {
+    switch (this.def.place) {
+      case 'sea': case 'cave': return y < SEA_LEVEL;
+      case 'sky': return y > this.center.y - FAR_BELOW;
+      default: return Math.abs(y - this.center.y) < 160;
+    }
+  }
+
+  /** The sea bed round a realm under the sea, or null beyond it. */
+  bed(x: number, z: number): number | null {
+    if (this.def.place !== 'sea') return null;
+    const d = Math.hypot(x - this.center.x, z - this.center.z) - this.radius;
+    return d > SKIRT ? null : this.ground(x, z) + skirtRise(Math.max(0, d), x, z);
+  }
+
+  /** The highest something may be here before it is in the rock (or, elsewhere, at all). */
+  roof(x: number, z: number): number {
+    return this.def.place === 'cave' ? this.center.y + roofAt(this.radius, this.distToCenter(_at.set(x, 0, z))) : Infinity;
+  }
+
+  /** Out of sight altogether, as the bottom of the sea is from above it: none of it is drawn. */
+  get away(): boolean {
+    return this.group.userData['away'] === true;
+  }
+  set away(on: boolean) {
+    this.group.userData['away'] = on;
   }
 
   /** Height of the realm's own ground (also defined just past its edge). */
@@ -348,6 +399,47 @@ export class Realm {
     this.gates.push({ pos, dir, dest, group: new THREE.Group() });
   }
 
+  /**
+   * A gate opened when everything else already stands: on the most level free ground near the rim that
+   * looks toward `dest`. `keep`: what else to keep clear of. False if there is no room for one.
+   */
+  addLateGate(dest: Realm, keep: readonly Keep[]): boolean {
+    const dir = dest.center.clone().sub(this.center).setY(0).normalize();
+    const toward = Math.atan2(dir.z, dir.x);
+    let best: THREE.Vector3 | null = null;
+    let least = Infinity;
+    for (let i = 0; i <= 60; i++) {
+      const off = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.03;
+      for (const back of [11, 14, 17, 20, 24]) {
+        const x = this.center.x + Math.cos(toward + off) * (this.radius - back);
+        const z = this.center.z + Math.sin(toward + off) * (this.radius - back);
+        if (this.obstacles.blocked(x, z, 5.4) || this.paved(x, z, 5) || !this.reach.has(x, z)) continue;
+        if (this.gates.some((g) => Math.hypot(g.pos.x - x, g.pos.z - z) < 17) || keep.some((k) => Math.hypot(k.x - x, k.z - z) < k.r + 6)) continue;
+        if (this.sites.some((s) => Math.hypot(s.x - x, s.z - z) < s.r + 7) || Math.hypot(this.training.x - x, this.training.z - z) < 18) continue;
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let k = 0; k < 12; k++) {
+          const h = this.height(x + Math.cos(k * 0.5236) * 4.6, z + Math.sin(k * 0.5236) * 4.6);
+          lo = Math.min(lo, h);
+          hi = Math.max(hi, h);
+        }
+        const cost = hi - lo + Math.abs(off) * 2 + Math.abs(back - 14) * 0.02;
+        if (cost >= least) continue;
+        least = cost;
+        best = new THREE.Vector3(x, this.height(x, z), z);
+      }
+    }
+    if (!best) return false;
+    const gate: Gate = { pos: best, dir, dest, group: new THREE.Group() };
+    this.gates.push(gate);
+    this.buildGate(gate);
+    gate.group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) this.fixtures.push(o as THREE.Mesh);
+    });
+    this.reached = null;
+    return true;
+  }
+
   private reached: Reach | null = null;
   /** Where people can walk to. Asked for only once everything solid is in place. */
   get reach(): Reachable {
@@ -358,8 +450,16 @@ export class Realm {
   openDoors(): void {
     for (let i = this.homes.length - 1; i >= 0; i--) {
       const { door } = this.homes[i];
-      if (this.reach.has(door.x, door.z)) continue;
-      const p = this.reach.nearest(door.x, door.z);
+      const free = (x: number, z: number) => !this.obstacles.blocked(x, z, 0.46) && this.reach.has(x, z);
+      if (free(door.x, door.z)) continue;
+      // Just beside whatever stands on the doorstep, if there is room there.
+      let p: { x: number; z: number } | null = null;
+      for (let k = 0; k < 96 && !p; k++) {
+        const a = k * (Math.PI / 6);
+        const d = 0.3 * (1 + Math.floor(k / 12));
+        if (free(door.x + Math.cos(a) * d, door.z + Math.sin(a) * d)) p = { x: door.x + Math.cos(a) * d, z: door.z + Math.sin(a) * d };
+      }
+      p ??= this.reach.nearest(door.x, door.z);
       if (p) door.set(p.x, this.height(p.x, p.z), p.z);
       else this.homes.splice(i, 1);
     }
@@ -384,7 +484,7 @@ export class Realm {
     scene.add(this.group);
     this.buildGround();
     for (const g of this.gates) this.buildGate(g);
-    SCENERY[this.def.id](this);
+    (SCENERY[this.def.id] ?? SCENERY_APART[this.def.id])!(this);
     this.buildSettlements();
     if (this.def.id !== 'nexus') this.buildShrine();
     for (let i = 0; i < 14; i++) this.pois.push(this.randomPoint(14, this.rand));
@@ -558,11 +658,16 @@ export class Realm {
       case 'circuit': return { low: c(0x22262c), high: c(0x30363e), accent: c(0x4a5a1a), rock: c(0x16181c) };
       case 'shatter': return { low: c(0x4a5060), high: c(0x8a92a4), accent: c(0x6a7a9a), rock: c(0x2a2e38) };
       case 'wild': return { low: c(0x24402a), high: c(0x3e6a3a), accent: c(0x2a7a4a), rock: c(0x1e2a1e) };
+      case 'abyss': return { low: c(0x4a6a6a), high: c(0xa89a78), accent: c(0x2a8a80), rock: c(0x2a3c44) };
+      case 'aerie': return { low: c(0x6a8a5a), high: c(0xb0a878), accent: c(0xd89a8a), rock: c(0x8a7a78) };
+      case 'under': return { low: c(0x2a2a38), high: c(0x4a4658), accent: c(0x2a6a5a), rock: c(0x1c1a26) };
     }
   }
 
   /** The ground's shape, for the land outside to be joined to. */
   soil!: THREE.BufferGeometry;
+  /** What the ground is drawn with. */
+  earth!: THREE.MeshStandardMaterial;
 
   /** Lay a disc or ring over the ground at a point. */
   lay(p: { x: number; z: number }, inner: number, outer: number, mat: THREE.Material, lift = 0.05): THREE.Mesh {
@@ -604,7 +709,7 @@ export class Realm {
         .replace('#include <common>', `#include <common>\n${declare ? 'varying vec3 vWPos;\n' : ''}uniform vec3 uGridColor;\nuniform float uTime;\nuniform vec2 uCenter;`)
         .replace(
           '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
+          this.def.place && this.def.place !== 'sky' ? WEB[this.def.place] : `#include <emissivemap_fragment>
           vec2 gc = vWPos.xz / 5.0;
           vec2 gg = abs(fract(gc - 0.5) - 0.5) / fwidth(gc);
           float gline = 1.0 - min(min(gg.x, gg.y), 1.0);
@@ -622,6 +727,7 @@ export class Realm {
     mesh.receiveShadow = true;
     mesh.userData['far'] = mesh.userData['ground'] = true;
     this.soil = geo;
+    this.earth = mat;
     this.group.add(mesh);
 
     // A faint line of light marks the border.
@@ -710,8 +816,10 @@ export class Realm {
     const r2 = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.04, 6, 48), glowMat(this.def.color, 2.5));
     sigil.add(r1, r2);
     g.add(sigil);
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 400, 10, 1, true), glowMat(this.def.color, 1.4, 0.3));
-    beam.position.y = 10 + 200;
+    // Up to the clouds, the surface of the sea or the roof of the cavern.
+    const tall = this.def.place === 'sea' ? SEA_LEVEL - this.shrine.y - 10 : this.def.place === 'cave' ? roofAt(this.radius, 0) - 14 : 400;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, tall, 10, 1, true), glowMat(this.def.color, 1.4, 0.3));
+    beam.position.y = 10 + tall / 2;
     g.add(beam);
     g.userData['far'] = true;
     this.group.add(g);
@@ -724,7 +832,7 @@ export class Realm {
 
   /** A sphere around the realm and its tallest landmarks (for view culling). */
   get bounds(): THREE.Sphere {
-    return (this._bounds ??= new THREE.Sphere(this.center.clone(), this.radius * 1.35));
+    return (this._bounds ??= new THREE.Sphere(this.center.clone(), this.radius * (this.def.place === 'sea' ? 2.8 : this.def.place === 'cave' ? 1.9 : this.def.place ? 1.7 : 1.35)));
   }
   private _bounds: THREE.Sphere | null = null;
 
@@ -763,5 +871,23 @@ const MEADOWS: Record<string, [number, number, number, number]> = {
   citadel: [5500, 0x6a7a2a, 0xc8b84a, 0.38],
   mind: [3500, 0x8a3a8a, 0xff9ae8, 0.3],
   mirage: [2000, 0x7a6a3a, 0xc8b070, 0.26],
+  abyss: [6000, 0x1a6a5a, 0x6ad8a8, 0.55],
+  aerie: [6500, 0x7a9a5a, 0xf0dca0, 0.42],
+  under: [3000, 0x1f5a50, 0x7affd0, 0.22],
 };
 const _grass = new THREE.Color();
+const _at = new THREE.Vector3();
+
+/** In place of the glowing grid: sunlight broken by the waves, on the sea bed, and veins that glow in the dark, under the ground. */
+const WEB: Record<'sea' | 'cave', string> = {
+  sea: `#include <emissivemap_fragment>
+          vec2 wq = vWPos.xz * 0.16;
+          for (int i = 0; i < 3; i++) wq += vec2(sin(wq.y * 1.6 + uTime * 0.55 + float(i)), cos(wq.x * 1.4 - uTime * 0.45)) * 0.55;
+          float web = pow(1.0 - abs(sin(wq.x) * cos(wq.y)), 7.0);
+          totalEmissiveRadiance += diffuseColor.rgb * uGridColor * web * 0.8 * smoothstep(170.0, 30.0, length(vWPos - cameraPosition));`,
+  cave: `#include <emissivemap_fragment>
+          vec2 wq = vWPos.xz * 0.075;
+          for (int i = 0; i < 3; i++) wq += vec2(sin(wq.y * 1.9 + float(i) * 2.1), cos(wq.x * 1.7 + float(i))) * 0.6;
+          float web = pow(1.0 - abs(sin(wq.x * 1.3)), 26.0);
+          totalEmissiveRadiance += uGridColor * web * (0.1 + 0.14 * pow(0.5 + 0.5 * sin(uTime * 0.7 + wq.y * 2.0), 3.0)) * smoothstep(150.0, 25.0, length(vWPos - cameraPosition));`,
+};

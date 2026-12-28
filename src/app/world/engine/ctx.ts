@@ -232,7 +232,8 @@ export type Tool = Kind | 'fire' | 'water' | 'grab';
 
 /** The world from above, for the map: metres, with the Nexus at 0, 0. */
 export interface MapView {
-  realms: { id: string; name: string; x: number; z: number; r: number }[];
+  /** `place`: where it is, if not on the land. */
+  realms: { id: string; name: string; css: string; x: number; z: number; r: number; place: 'sea' | 'sky' | 'cave' | null }[];
   /** Width of the square world. */
   size: number;
 }

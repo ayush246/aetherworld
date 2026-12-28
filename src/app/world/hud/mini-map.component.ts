@@ -15,9 +15,9 @@ const DETAIL = 176;
       <svg [attr.viewBox]="box()" role="group" aria-label="Map of the world">
         @for (r of realms(); track r.id) {
           <g role="button" tabindex="0" [attr.aria-label]="'Fly to ' + r.name" (click)="store.focusRealm(r.id)" (keydown.enter)="store.focusRealm(r.id)">
-            <title>{{ r.name }}{{ r.holder ? ' · ' + r.holder : '' }}</title>
+            <title>{{ r.name }}{{ r.place ? WHERE[r.place] : '' }}{{ r.holder ? ' · ' + r.holder : '' }}</title>
             <circle class="hit" [attr.cx]="r.x" [attr.cy]="r.z" r="280" />
-            <circle class="realm" [class.trouble]="r.trouble" [attr.cx]="r.x" [attr.cy]="r.z" r="130" [attr.fill]="r.css" />
+            <circle class="realm" [class.apart]="r.place" [class.trouble]="r.trouble" [attr.cx]="r.x" [attr.cy]="r.z" r="130" [attr.fill]="r.css" />
           </g>
         }
         @if (marks(); as k) {
@@ -83,6 +83,11 @@ const DETAIL = 176;
       stroke: rgba(5, 8, 16, 0.85);
       stroke-width: 34;
     }
+    .apart {
+      stroke: #e8ecf4;
+      stroke-dasharray: 62 40;
+      stroke-width: 26;
+    }
     .trouble {
       stroke: #ff3b56;
       stroke-width: 60;
@@ -120,6 +125,7 @@ const DETAIL = 176;
 })
 export class MiniMapComponent {
   protected readonly store = inject(WorldStore);
+  protected readonly WHERE = { sea: ' · under the sea', cave: ' · under the ground', sky: ' · above the clouds' };
   private readonly land = viewChild.required<ElementRef<HTMLCanvasElement>>('land');
   protected readonly map = signal<MapView | null>(null);
   protected readonly marks = signal<MapMarks | null>(null);
@@ -132,7 +138,7 @@ export class MiniMapComponent {
     const now = new Map(this.store.realms().map((r) => [r.id, r]));
     return (this.map()?.realms ?? []).map((r) => {
       const v = now.get(r.id);
-      return { ...r, css: v?.holder?.css ?? '#e8ecf4', holder: v?.holder?.name, trouble: !!v?.underAttack };
+      return { ...r, css: v?.holder?.css ?? (r.place ? r.css : '#e8ecf4'), holder: v?.holder?.name, trouble: !!v?.underAttack };
     });
   });
   /** The camera, kept on the map when it flies past the edge. */

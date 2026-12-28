@@ -391,7 +391,7 @@ export class Trainer {
   }
 
   private spots(): Spot[] {
-    const realms = [...this.ctx.sim.realms].sort((a, b) => b.walkRadius - a.walkRadius);
+    const realms = [...this.ctx.sim.grounded].sort((a, b) => b.walkRadius - a.walkRadius);
     const out: Spot[] = [];
     realms.forEach((r, i) => {
       if (i % 2 === 0) {

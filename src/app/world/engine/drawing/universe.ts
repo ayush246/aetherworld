@@ -18,12 +18,19 @@ export class Universe {
   private readonly uTime = { value: 0 };
   private readonly uDay = { value: 1 };
   private readonly uSun = { value: new THREE.Vector3(0.45, 0.8, 0.3) };
-  private sky!: THREE.Mesh;
+  /** Colour of the mist, and how thick it is per metre. */
+  private readonly uFog = { value: new THREE.Color(0x060914) };
+  private readonly uMist = { value: 0 };
+  sky!: THREE.Mesh;
 
-  /** Daylight (0…1) and sun direction for the sky. */
-  setDay(daylight: number, sunDir: THREE.Vector3): void {
+  /** Daylight (0…1), sun direction and mist for the sky. */
+  setDay(daylight: number, sunDir: THREE.Vector3, fog: THREE.Scene['fog'] = null): void {
     this.uDay.value = daylight;
     this.uSun.value.copy(sunDir);
+    if (fog instanceof THREE.FogExp2) {
+      this.uFog.value.copy(fog.color);
+      this.uMist.value = fog.density;
+    }
   }
 
   constructor(private readonly scene: THREE.Scene) {
@@ -32,10 +39,10 @@ export class Universe {
 
   private buildSky(): void {
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uTime: this.uTime, uDay: this.uDay, uSun: this.uSun },
+      uniforms: { uTime: this.uTime, uDay: this.uDay, uSun: this.uSun, uFog: this.uFog, uMist: this.uMist },
       vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
       fragmentShader: /* glsl */ `
-        uniform float uTime; uniform float uDay; uniform vec3 uSun; varying vec3 vDir;
+        uniform float uTime; uniform float uDay; uniform vec3 uSun; uniform vec3 uFog; uniform float uMist; varying vec3 vDir;
         float hash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
         float noise(vec3 x){ vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
           return mix(mix(mix(hash(i+vec3(0,0,0)),hash(i+vec3(1,0,0)),f.x), mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
@@ -82,6 +89,9 @@ export class Universe {
             cloud *= (0.62 + 0.5 * lit) * (1.08 - 0.3 * smoothstep(0.6, 0.85, c));
             col = mix(col, cloud + sunCol * pow(toSun, 12.0) * 0.4 * sunUp, cover * 0.86);
           }
+          // The mist lies low: through it the far land and the foot of the sky melt into one another.
+          float thick = uMist * 110.0 / max(d.y, 0.004);
+          col = mix(uFog, col, exp(-thick * thick));
           gl_FragColor = vec4(col, 1.0);
         }`,
       side: THREE.BackSide,

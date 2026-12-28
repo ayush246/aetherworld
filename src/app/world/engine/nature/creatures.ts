@@ -29,12 +29,20 @@ export interface Body {
   joints: Joints;
   /** Height of the hips: legs this long. */
   hip: number;
+  /** How it goes about if not on legs: its body sways from side to side or up and down, or it beats its wings (or fins). */
+  motion?: 'swim' | 'wave' | 'flap';
+  /** How far from the middle its wings begin, and how high. */
+  wing?: readonly number[];
+  /** How much of its colour is light of its own. */
+  glow?: number;
 }
+
+const GLOWS: Record<string, number> = { glowmoth: 1.1, wyrm: 0.16, eel: 0.3, drifter: 0.14, longneck: 0.08 };
 
 export interface Pose {
   /** Where in the stride, radians. */
   phase: number;
-  /** How far the legs swing, radians. */
+  /** How far the legs swing, radians. (For swimmers and flyers, how strongly they beat, 0…1.) */
   swing: number;
   /** 0 walking … 1 galloping. */
   gallop: number;
@@ -42,7 +50,7 @@ export interface Pose {
   head: number;
   /** Bending sideways into a turn, radians. */
   turn: number;
-  /** 0 standing … 1 lying down. */
+  /** 0 standing … 1 lying down (or with folded wings). */
   lie: number;
   /** Anything, to keep neighbours out of step. */
   seed: number;
@@ -53,25 +61,51 @@ export interface Pose {
 const bodies = new Map<string, Body>();
 let loading: Promise<boolean> | null = null;
 
-export function loadCreatures(url = '/models/wild/wild.glb'): Promise<boolean> {
-  loading ??= (async () => {
+export function loadCreatures(urls = ['/models/wild/wild.glb', '/models/wild/strange.glb']): Promise<boolean> {
+  const load = async (url: string) => {
     try {
       const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
       scene.updateMatrixWorld(true);
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
-        bodies.set(m.name, body(floats(m.geometry).applyMatrix4(m.matrixWorld), m.userData as unknown as Joints));
+        const geo = floats(m.geometry).applyMatrix4(m.matrixWorld);
+        const { motion, wing } = m.userData as Partial<Body>;
+        const wings = winged(geo);
+        bodies.set(m.name, motion ? floating(geo, motion, wing ?? [0, 0], wings, GLOWS[m.name]) : body(geo, m.userData as unknown as Joints));
       });
-      return bodies.size > 0;
+      return true;
     } catch (e) {
       console.warn('Animal models unavailable; using simple shapes.', e);
       return false;
     }
-  })();
-  return loading;
+  };
+  return (loading ??= Promise.all(urls.map(load)).then((all) => all.every(Boolean)));
 }
 
+/** Wings are marked by a colour one can see through. Take the marks, and leave plain colours. */
+function winged(geo: THREE.BufferGeometry): Float32Array {
+  const c = geo.attributes['color'];
+  const wings = new Float32Array(c.count);
+  if (c.itemSize < 4) return wings;
+  const plain = new Float32Array(c.count * 3);
+  for (let i = 0; i < c.count; i++) {
+    plain.set([c.getX(i), c.getY(i), c.getZ(i)], i * 3);
+    wings[i] = c.getW(i) < 0.5 ? 1 : 0;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(plain, 3));
+  return wings;
+}
+
+/** A body without legs to stand on. */
+function floating(geo: THREE.BufferGeometry, motion: NonNullable<Body['motion']>, wing: readonly number[], wings: Float32Array, glow = 0): Body {
+  geo.setAttribute('aWing', new THREE.BufferAttribute(wings, 1));
+  geo.userData['shared'] = true;
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  const { min, max } = geo.boundingBox!;
+  return { geo, joints: PLAIN, hip: (min.y + max.y) / 2, motion, wing, glow };
+}
 
 /** Distance in the side view from (y, z) to a leg's path. */
 function toLeg(leg: number[], y: number, z: number): number {
@@ -195,6 +229,59 @@ const VERTEX = /* glsl */ `
   }
 `;
 
+/** The same for those that swim or fly: `iPose` is phase, strength, haste, and how far the nose points down. */
+const AFLOAT = /* glsl */ `
+  attribute float aWing;
+  #ifdef USE_INSTANCING
+    attribute vec4 iPose;
+    attribute vec4 iMood;
+  #else
+    uniform vec4 iPose;
+    uniform vec4 iMood;
+  #endif
+  uniform vec4 uWing; // hinge out and up, tail and nose
+  uniform float uPoseTime;
+  varying vec3 vFur;
+  void pose(inout vec3 p, inout vec3 n) {
+    vFur = p;
+    float len = uWing.w - uWing.z;
+    float back = clamp((uWing.w - p.z) / len, 0.0, 1.0);
+    float beat = iPose.x + iMood.z * 6.28318;
+    #ifdef FLAP
+      if (aWing > 0.5) {
+        float side = p.x < 0.0 ? -1.0 : 1.0;
+        float out_ = max(0.0, abs(p.x) - uWing.x);
+        // The tips follow the beat, and are bent by it.
+        float a = sin(beat - out_ * 0.7 / len) * 0.62 * iPose.y + 0.1 * (1.0 - iMood.y);
+        float fold = iMood.y;
+        out_ *= 1.0 - 0.78 * fold;
+        float s = sin(a * (1.0 - fold)), c = cos(a * (1.0 - fold));
+        float up = p.y - uWing.y;
+        p.z -= (abs(p.x) - uWing.x) * 0.62 * fold;
+        p.x = side * (uWing.x + out_ * c - up * s);
+        p.y = uWing.y + up * c + out_ * s;
+        n = vec3(n.x * c - side * n.y * s, n.y * c + side * n.x * s, n.z);
+      } else p.y -= sin(beat) * 0.03 * len * iPose.y;
+      p.x += sin(beat * 0.5 - back * 2.5) * back * back * len * 0.05 * iPose.y;
+    #else
+      // A wave runs down the body, and grows toward the tail.
+      float sway = sin(beat - back * SWAY_LONG) * (0.12 + back * back) * len * SWAY * (0.35 + 0.65 * iPose.y);
+      float tilt = cos(beat - back * SWAY_LONG) * (0.12 + back * back) * SWAY * SWAY_LONG * (0.35 + 0.65 * iPose.y);
+      #ifdef WAVE
+        p.y += sway; n = normalize(n + vec3(0.0, n.z * tilt, -n.y * tilt));
+      #else
+        p.x += sway; n = normalize(n + vec3(n.z * tilt, 0.0, -n.x * tilt));
+      #endif
+    #endif
+    // Bent into the turn.
+    float along = (p.z - (uWing.z + uWing.w) * 0.5) / len;
+    float a = along * iMood.x * 0.9;
+    float s = sin(a), c = cos(a);
+    p.xz = mat2(c, -s, s, c) * p.xz;
+    n.xz = mat2(c, -s, s, c) * n.xz;
+  }
+`;
+
 const FUR = /* glsl */ `
   varying vec3 vFur;
   float furHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -210,6 +297,8 @@ type Uniforms = Record<string, { value: unknown }>;
 /** The lit material of a body and the one its shadow is drawn with. `coat` tints it. */
 export function creatureMaterials(b: Body, coat: THREE.ColorRepresentation = 0xffffff): { skin: THREE.MeshStandardMaterial; shade: THREE.MeshDepthMaterial; set: (p: Pose) => void } {
   const { front, back, neck, head, tail } = b.joints;
+  const { motion, glow = 0 } = b;
+  const box = motion ? b.geo.boundingBox! : null;
   const v2 = (a: number[], i = 0) => ({ value: new THREE.Vector2(a[i], a[i + 1]) });
   const iPose = new THREE.Vector4();
   const iMood = new THREE.Vector4();
@@ -223,44 +312,50 @@ export function creatureMaterials(b: Body, coat: THREE.ColorRepresentation = 0xf
     uTail: v2(tail),
     uLong: { value: Math.abs(front[1] - back[1]) * 0.6 },
     uPoseTime: wind.time,
+    uWing: { value: new THREE.Vector4(b.wing?.[0], b.wing?.[1], box?.min.z, box?.max.z) },
+    uGlow: { value: glow },
     iPose: { value: iPose },
     iMood: { value: iMood },
   };
+  // Long thin bodies wind more than round ones.
+  const lithe = motion && motion !== 'flap' ? (box!.max.z - box!.min.z) / (box!.max.x - box!.min.x) : 0;
+  const bend = !motion ? VERTEX : `${motion === 'swim' ? '' : `#define ${motion.toUpperCase()}\n`}#define SWAY ${lithe > 6 ? '0.1' : '0.075'}\n#define SWAY_LONG ${lithe > 6 ? '7.5' : '3.4'}\n${AFLOAT}`;
   const skin = new THREE.MeshStandardMaterial({ vertexColors: true, color: coat, roughness: 0.82 });
   skin.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\n${VERTEX}`)
+      .replace('#include <common>', `#include <common>\n${bend}`)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normal;\nvec3 posed = position;\npose(posed, objectNormal);')
       .replace('#include <begin_vertex>', 'vec3 transformed = posed;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FUR}`)
+      .replace('#include <common>', `#include <common>\nuniform float uGlow;\n${FUR}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         // Hair: fine streaks along the body up close, and clumps that show from further off.
         float hair = furNoise(vFur * vec3(150.0, 130.0, 34.0));
         float near = smoothstep(16.0, 4.0, length(vViewPosition));
-        diffuseColor.rgb *= 0.86 + 0.28 * furNoise(vFur * vec3(26.0, 24.0, 9.0)) + (hair - 0.5) * 0.42 * near;`,
+        diffuseColor.rgb *= 0.86 + 0.28 * furNoise(vFur * vec3(26.0, 24.0, 9.0)) + (hair - 0.5) * ${motion ? '0.12' : '0.42'} * near;`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         // The edge of the coat catches the light.
         float rim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
-        diffuseColor.rgb *= 1.0 + rim * 0.7;`,
+        diffuseColor.rgb *= 1.0 + rim * 0.7;
+        totalEmissiveRadiance += diffuseColor.rgb * uGlow;`,
       );
   };
   ownSurface(skin);
-  skin.customProgramCacheKey = () => 'creature';
+  skin.customProgramCacheKey = () => `creature${motion ?? ''}${lithe > 6}`;
   const shade = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   shade.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\n${VERTEX}`)
+      .replace('#include <common>', `#include <common>\n${bend}`)
       .replace('#include <begin_vertex>', 'vec3 transformed = position;\nvec3 unused = normal;\npose(transformed, unused);');
   };
-  shade.customProgramCacheKey = () => 'creature-shade';
+  shade.customProgramCacheKey = () => `creature-shade${motion ?? ''}${lithe > 6}`;
   return {
     skin,
     shade,

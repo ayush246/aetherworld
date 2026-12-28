@@ -24,6 +24,9 @@ const KEYS: Record<string, { root: number; scale: number[] }> = {
   circuit: { root: 52, scale: [0, 3, 5, 7, 10] }, // E minor pentatonic
   shatter: { root: 57, scale: [0, 2, 4, 6, 7, 9, 11] }, // A lydian
   wild: { root: 55, scale: [0, 2, 4, 5, 7, 9, 10] }, // G mixolydian
+  abyss: { root: 46, scale: [0, 2, 3, 5, 7, 8, 10] }, // B flat aeolian
+  aerie: { root: 57, scale: [0, 2, 4, 7, 9] }, // A major pentatonic
+  under: { root: 43, scale: [0, 2, 3, 6, 7, 9, 10] }, // G, with a raised fourth
 };
 
 const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);

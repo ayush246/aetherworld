@@ -164,7 +164,7 @@ export class Lairs {
     const rand = seeded(9241);
     const taken: Point[] = [];
     const names = [...CAMPS, ...GLASS];
-    const nearest = this.sim.realms;
+    const nearest = this.sim.grounded;
     for (let n = 0; n < CAMPS.length + GLASS.length; n++) {
       const site = this.find(nearest[(n * 4 + 1) % nearest.length], rand, taken, 100, 330, 150);
       if (site) this.list.push(this.found({ ...site, name: names[n] }, n, n < CAMPS.length));
@@ -187,7 +187,7 @@ export class Lairs {
       const country = trails.country(x, z);
       if (!country || Math.abs(x) > SIZE / 2 - 60 || Math.abs(z) > SIZE / 2 - 60) continue;
       if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < apart) || land.cities.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + 90)) continue;
-      if (this.sim.realms.some((q) => Math.hypot(q.center.x - x, q.center.z - z) < q.radius + 90)) continue;
+      if (this.sim.grounded.some((q) => Math.hypot(q.center.x - x, q.center.z - z) < q.radius + 90)) continue;
       // Level enough to camp on, and clear of roads and streams.
       const h = land.height(x, z);
       let fit = true;

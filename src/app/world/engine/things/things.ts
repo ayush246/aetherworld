@@ -146,7 +146,7 @@ export class Things {
   private under: Thing | null = null;
 
   constructor(private readonly ctx: Ctx, private readonly sim: Simulation) {
-    this.bodies = new Bodies({ height: (x, z) => sim.heightAt(x, z), solids: (x, z) => sim.realmAt(_v.set(x, sim.heightAt(x, z), z))?.obstacles ?? null }, GRAVITY);
+    this.bodies = new Bodies({ height: (x, z) => sim.heightAt(x, z, ctx.camera.position.y), solids: (x, z) => sim.realmAt(_v.set(x, sim.heightAt(x, z, ctx.camera.position.y), z))?.obstacles ?? null }, GRAVITY);
     this.bodies.onKnock = (t, hard) => this.knock(t, hard);
     const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: false });
     const bright = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.1, emissive: 0x3aa8d8, emissiveIntensity: 0.9, flatShading: true });
@@ -329,7 +329,7 @@ export class Things {
 
   /** What a thing coming down here from height `from` would come to rest on: the ground, or other things. */
   private top(x: number, z: number, self: Thing, from = self.pos.y): number {
-    let y = this.sim.heightAt(x, z);
+    let y = this.sim.heightAt(x, z, from);
     this.under = null;
     const mine = MATTER[self.kind].r;
     for (const o of this.list) {
@@ -346,9 +346,10 @@ export class Things {
   }
 
   /** Whether there is water here deep enough to float on. */
-  private water(x: number, z: number): boolean {
+  private water({ x, y, z }: THREE.Vector3): boolean {
     const { land } = this.sim;
-    return !this.sim.realmAt(_v.set(x, 0, z)) && land.surface(x, z) > land.height(x, z) + 0.25;
+    // (Things let go of in the sky or at the bottom of the sea are not on its surface.)
+    return y > SEA - 2 && !this.sim.realmAt(_v.set(x, y, z)) && land.surface(x, z) > land.height(x, z) + 0.25;
   }
 
   update(dt: number): void {
@@ -436,7 +437,7 @@ export class Things {
       bodies.forget(t);
       return;
     }
-    if (t.pos.y < this.sim.heightAt(t.pos.x, t.pos.z) + 0.1 && this.water(t.pos.x, t.pos.z)) {
+    if (t.pos.y < this.sim.heightAt(t.pos.x, t.pos.z, t.pos.y) + 0.1 && this.water(t.pos)) {
       bodies.forget(t);
       this.plunge(t);
       return;
@@ -493,7 +494,7 @@ export class Things {
       t.pos.z += dt * 0.12;
       t.pos.y = this.sim.land.surface(t.pos.x, t.pos.z) - m.h * 0.45 + Math.sin(this.sim.time * 1.7 + t.id) * 0.06;
       t.tilt = Math.sin(this.sim.time * 1.3 + t.id) * 0.12;
-      if (!this.water(t.pos.x, t.pos.z)) t.afloat = false;
+      if (!this.water(t.pos)) t.afloat = false;
       return;
     }
     const from = t.pos.y;
@@ -506,7 +507,7 @@ export class Things {
     }
     const floor = this.top(t.pos.x, t.pos.z, t, from);
     if (t.pos.y > floor) return;
-    if (this.water(t.pos.x, t.pos.z)) {
+    if (this.water(t.pos)) {
       this.plunge(t);
       return;
     }
@@ -634,7 +635,7 @@ export class Things {
       if (!kind || !Array.isArray(s.p) || !s.p.every(Number.isFinite)) continue;
       const [x, y, z, yaw] = s.p;
       if (Math.abs(x) > 5000 || Math.abs(z) > 5000) continue;
-      const t = this.add(kind, _v.set(x, Math.max(y, SEA) + 0.05, z), typeof s.o === 'string' ? s.o : '');
+      const t = this.add(kind, _v.set(x, (this.sim.realmAt(_v.set(x, y, z)) ? y : Math.max(y, SEA)) + 0.05, z), typeof s.o === 'string' ? s.o : '');
       t.yaw = yaw;
       if (Array.isArray(s.q) && s.q.length === 4 && s.q.every(Number.isFinite) && Math.hypot(...s.q) > 0.5) t.rot = new THREE.Quaternion(...s.q).normalize();
       t.fire = Math.max(0, Math.min(MATTER[kind].burns ?? 0, Number(s.f) || 0));

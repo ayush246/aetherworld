@@ -15,6 +15,9 @@ import type { Bridge } from '../drawing/universe';
 export const WIELDER_PACE = 40;
 const FOOTFALL = new THREE.Vector3(0, 0.5, 0);
 const _a = new THREE.Vector3();
+const BUBBLES = new THREE.Vector3(0, 1.6, 0);
+/** What going each way is called. */
+const GOING: Record<Way, string> = { road: 'Riding', bridge: 'Riding', sea: 'Sailing', air: 'Flying', dive: 'Diving', shaft: 'Riding the deep rail' };
 
 export interface Transit {
   road: Bridge;
@@ -83,7 +86,7 @@ export function updateTransit(me: Person, ctx: Ctx, dt: number): void {
   if (way !== t.way) {
     t.way = way;
     ride.set(way);
-    me.activity = `${way === 'sea' ? 'Sailing' : 'Riding'} to ${t.dest.def.name}`;
+    me.activity = `${GOING[way]} to ${t.dest.def.name}`;
   }
   me.camDist = me.pos.distanceTo(ctx.camera.position);
   ride.group.visible = me.camDist < 900;
@@ -96,13 +99,15 @@ export function updateTransit(me: Person, ctx: Ctx, dt: number): void {
     const run = Math.hypot(dx, dz);
     if (run > 0.01) {
       me.yaw += turn(me.yaw, Math.atan2(dx, dz)) * Math.min(1, dt * 6);
-      ride.group.rotation.set(way === 'sea' ? 0 : -Math.atan2(_a.y - me.pos.y, run) * 0.8, me.yaw, 0, 'YXZ');
+      const climb = -Math.atan2(_a.y - me.pos.y, run) * 0.8;
+      ride.group.rotation.set(way === 'sea' ? 0 : way === 'air' ? THREE.MathUtils.clamp(climb, -0.35, 0.35) * (ride.astride ? 1 : 0.15) : THREE.MathUtils.clamp(climb, -0.9, 0.9), me.yaw, 0, 'YXZ');
     }
     ride.group.position.copy(me.pos);
     ride.update(dt, pace);
     if (me.camDist < 140 && Math.random() < dt * 14) {
       if (way === 'sea') ctx.smoke.emit({ pos: me.pos, count: 2, spread: 1.3, speed: 0.5, color: 0xc4d8e4, size: 0.5, sizeEnd: 2.4, life: 1.6, drag: 1 });
-      else if (wetness.value < 0.3) ctx.smoke.emit({ pos: me.pos, count: 1, spread: 0.4, speed: 0.6, vel: FOOTFALL, color: 0x7a6a54, size: 0.3, sizeEnd: 1.5, life: 1, drag: 2 });
+      else if (way === 'dive') ctx.smoke.emit({ pos: me.pos, count: 1, spread: 0.7, speed: 0.4, vel: BUBBLES, color: 0xcff4f4, size: 0.1, sizeEnd: 0.16, life: 1.8, gravity: -1.2, drag: 0.6 });
+      else if (way !== 'air' && way !== 'shaft' && wetness.value < 0.3) ctx.smoke.emit({ pos: me.pos, count: 1, spread: 0.4, speed: 0.6, vel: FOOTFALL, color: 0x7a6a54, size: 0.3, sizeEnd: 1.5, life: 1, drag: 2 });
     }
   }
   me.pos.y += ride.seat;
@@ -110,7 +115,7 @@ export function updateTransit(me: Person, ctx: Ctx, dt: number): void {
     if (me.rig) animateRig(me.rig, { speed: 0, airborne: false, cast: 0, hover: false, dt, time: ctx.time + me.id, cape: me.camDist < 45, ride: ride.astride });
     else if (me.lite) animateLite(me.lite, 0, dt, ctx.time, 0, 0, ride.astride);
     else if (me.risenBody) {
-      me.risenBody.play(way === 'sea' ? 'Idle' : 'Sit_Floor_Idle', 0.3);
+      me.risenBody.play(way === 'sea' || way === 'air' || way === 'shaft' ? 'Idle' : 'Sit_Floor_Idle', 0.3);
       me.risenBody.update(dt);
     }
   }

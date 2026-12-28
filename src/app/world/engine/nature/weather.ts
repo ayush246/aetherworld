@@ -57,6 +57,10 @@ const CLIMATE: Record<string, { always?: Partial<Record<Layer, number>>; night?:
     night: { fireflies: 1 },
     spells: [[CLEAR, 2], [{ name: 'Rain', layers: { rain: 0.8 }, wind: 0.6, fog: 1.2 }, 2], [{ name: 'Thunderstorm', layers: { rain: 1 }, wind: 1, fog: 1.8, thunder: true }, 1]],
   },
+  // Under the sea it is the current that blows, and what drifts is plankton. The fog is that of surroundings.ts.
+  abyss: { always: { motes: 0.55 }, night: { fireflies: 0.5 }, spells: [[{ name: 'Still water', layers: {}, wind: 0.35, fog: 0 }, 2], [{ name: 'Plankton bloom', layers: { motes: 1, fireflies: 0.4 }, wind: 0.45, fog: 0 }, 1], [{ name: 'Spring tide', layers: { motes: 0.7 }, wind: 0.95, fog: 0 }, 1]] },
+  aerie: { always: { petals: 0.12 }, spells: [[CLEAR, 2], [{ name: 'High winds', layers: { petals: 0.5 }, wind: 1, fog: 0 }, 1], [{ name: 'In the clouds', layers: {}, wind: 0.4, fog: 2.6 }, 1]] },
+  under: { always: { fireflies: 0.5, motes: 0.3 }, spells: [[{ name: 'Still air', layers: {}, wind: 0.08, fog: 0 }, 3], [{ name: 'Spore fall', layers: { snow: 0.12, motes: 1 }, wind: 0.12, fog: 0 }, 1], [{ name: 'Glow-worm night', layers: { fireflies: 1 }, wind: 0.08, fog: 0 }, 1]] },
 };
 
 /** Seconds of universe time per weather spell. */
@@ -148,7 +152,9 @@ void main() {
   if (uKind.w > 0.0) {
     vec3 along = normalize((viewMatrix * vec4(way, 0.0)).xyz);
     vec3 side = normalize(cross(along, mvPosition.xyz));
-    mvPosition.xyz += side * position.x * 2.0 * uKind.w * size + along * position.y * uSize.z * size;
+    // Close to the eye a drop is a hair, not a plank.
+    float wide = min(2.0 * uKind.w * size, -mvPosition.z * 0.0022);
+    mvPosition.xyz += side * position.x * wide + along * position.y * uSize.z * size;
   } else mvPosition.xy += position.xy * size;
   // Nothing hits the lens.
   vFade *= smoothstep(1.0, 7.0, -mvPosition.z);
@@ -158,6 +164,7 @@ void main() {
 
 const FALL_FRAGMENT = `
 uniform vec4 uColor;
+uniform vec3 uLit;
 uniform sampler2D uDot;
 uniform vec4 uKind;
 varying vec2 vAt;
@@ -173,6 +180,7 @@ void main() {
       gl_FragColor.a *= exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
     #endif
   #else
+    gl_FragColor.rgb *= uLit;
     #include <fog_fragment>
   #endif
 }`;
@@ -205,6 +213,8 @@ export class Weather {
   private thunderCb: ((dist: number) => void) | null = null;
 
   private readonly phase = { value: 0 };
+  /** The light of the hour on what falls (not on what glows by itself). */
+  private readonly lit = { value: new THREE.Color(1, 1, 1) };
 
   constructor(private readonly scene: THREE.Scene) {}
 
@@ -232,11 +242,13 @@ export class Weather {
     return { spell, k };
   }
 
-  update(dt: number, time: number, camera: THREE.Camera, realms: readonly Realm[], night: number, scene: THREE.Scene): void {
+  /** `within`: the realm the camera is under the sea or the ground in, if it is. */
+  update(dt: number, time: number, camera: THREE.Camera, realms: readonly Realm[], night: number, scene: THREE.Scene, within: Realm | null = null): void {
     // Each realm's weather covers the country around it too.
-    let here: Realm | null = null;
+    let here: Realm | null = within;
     let near = 420;
-    for (const r of realms) {
+    for (const r of within ? [] : realms) {
+      if (r.def.place && (r.def.place !== 'sky' || camera.position.y < r.center.y - 150)) continue;
       const d = Math.hypot(r.center.x - camera.position.x, r.center.z - camera.position.z) - r.radius;
       if (d < near && camera.position.y < r.center.y + 420) {
         near = d;
@@ -261,6 +273,8 @@ export class Weather {
       this.label = k > 0.5 ? spell.name : spell === CLEAR || k < 0.15 ? 'Clear' : `${spell.name} (passing)`;
     }
     wind.target = windT;
+    const day = (1 - night) * (1 - this.gloom);
+    this.lit.value.setRGB(0.3 + day * 0.7, 0.34 + day * 0.66, 0.44 + day * 0.56);
     this.phase.value = (this.phase.value + dt / ROUND) % 1;
     // Ease the fog and how much falls, so walking between realms is smooth.
     this.fog += (fogT - this.fog) * Math.min(1, dt * 0.5);
@@ -325,6 +339,7 @@ export class Weather {
       blending: f.light ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
     mat.uniforms['uPhase'] = this.phase;
+    mat.uniforms['uLit'] = this.lit;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.visible = false;

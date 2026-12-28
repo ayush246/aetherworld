@@ -48,6 +48,16 @@ describe('findRoute', () => {
     }
   });
 
+  it('does not lead through a thin post between two squares of the grid', () => {
+    const o = new Obstacles();
+    // A row of posts half-way between two rows of the grid, with one gap far to the side.
+    for (let z = -20; z <= 20; z += 0.5) if (z < 12 || z > 14) o.add(3.75, z, 0.1);
+    const from = { x: 0, z: 0 };
+    const route = findRoute(o, from, { x: 9, z: 0 }, R, inside)!;
+    expect(route.short).toBe(false);
+    expect(touches(o, from, route.points)).toBe(false);
+  });
+
   it('stops beside a goal that is inside something solid', () => {
     const o = new Obstacles();
     o.add(20, 0, 3);

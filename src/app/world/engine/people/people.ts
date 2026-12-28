@@ -21,6 +21,7 @@ import { BELT, fameOf, FOR, GEAR, type Lot, MEND, type Motive, motiveOf, nerve, 
 import type { Quest } from '../will/quest';
 import { disposeBody, dressLite, dressRig, type Look } from './race-look';
 import { MENTOR_RACES, pickRace, raceById, type RaceDef, raceName, RACES } from './races';
+import type { Way } from '../land/land';
 import type { Gate, Realm } from '../land/realm';
 import type { ResourceNode } from '../society/resources';
 import { STRIDE } from './proportions';
@@ -57,6 +58,9 @@ const FOOTFALL = new THREE.Vector3(0, 0.5, 0);
  * wielder.ts by role, errands.ts and travel.ts for both, combat.ts in a fight, and deeds.ts for
  * what they want for themselves.
  */
+/** Where somebody on their way between realms is, by how they go. */
+const ABROAD: Record<Way, string> = { road: 'On the road', bridge: 'On the road', sea: 'At sea', air: 'In the air', dive: 'Under the waves', shaft: 'On the deep rail' };
+
 export class Person extends Actor {
   readonly team = 'people' as const;
   radius = 0.45;
@@ -250,7 +254,7 @@ export class Person extends Actor {
   }
 
   /** A citizen has learned to fight: from now on they are a wielder of `disc`, with what that takes. */
-  become(ctx: Ctx, disc: Discipline): void {
+  become(ctx: Ctx, disc: Discipline, race = this.race): void {
     if (this.kind !== 'citizen') return;
     this.releasePartner();
     this.practise(false);
@@ -262,7 +266,7 @@ export class Person extends Actor {
     this.baseHp = 170;
     this.baseWalk = 3.4 + Math.random() * 0.8;
     this.maxEnergy = this.energy = 100;
-    this.applyRace(this.race);
+    this.applyRace(race);
     this.bio = this.describe(`${disc.name} wielder of ${this.home.def.name}, once ${/^[AEIOU]/.test(this.title) ? 'an' : 'a'} ${this.title.toLowerCase()}.`, pick(TRAITS));
     this.refreshTitle();
     this.hangPlate(ctx);
@@ -936,10 +940,12 @@ export class Person extends Actor {
 
   /** Aim for a place beside something: a different side for each person, but one they can get to. */
   standBy(c: THREE.Vector3, d: number, r: Realm = this.realm): void {
-    for (let i = 0; i < 8; i++) {
-      const a = this.id * 2.399 + (i * Math.PI) / 4;
-      const x = c.x + Math.cos(a) * d;
-      const z = c.z + Math.sin(a) * d;
+    // Where there is no room close by, a little farther off.
+    for (let i = 0; i < 24; i++) {
+      const a = this.id * 2.399 + (i * Math.PI) / 4 + (i >> 3) * 0.26;
+      const off = d + (i >> 3) * 1.4;
+      const x = c.x + Math.cos(a) * off;
+      const z = c.z + Math.sin(a) * off;
       const good = !r.obstacles.blocked(x, z, this.radius) && r.reach.has(x, z);
       if (i === 0 || good) this.goal.set(x, r.height(x, z), z);
       if (good) return;
@@ -1096,7 +1102,7 @@ export class Person extends Actor {
       name: this.name,
       title: `${this.race.name} · ${this.title}`,
       color: this.css,
-      realm: this.transit ? (this.transit.way === 'sea' ? 'At sea' : 'On the road') : this.realm.def.name,
+      realm: this.transit ? ABROAD[this.transit.way] : this.realm.def.name,
       activity: this.activity,
       hp: Math.max(0, this.hp / this.maxHp),
       energy: this.isWielder ? this.energy / this.maxEnergy : -1,

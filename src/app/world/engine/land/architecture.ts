@@ -108,6 +108,9 @@ export const STYLES: Record<Theme, Style> = {
   circuit: { wall: 0x2a2e36, roof: 0x1a1d22, trim: 0xd4ff3a, glow: 0xd4ff3a, stone: 0x30363e, roofKind: 'flat', canopy: [0xd4ff3a, 0x39d0ff, 0x2a2e36], towerRoof: 0x1a1d22, banner: 0xd4ff3a, fields: null },
   shatter: { wall: 0xa8b0c0, roof: 0x4a5468, trim: 0xdfe8ff, glow: 0xcfe0ff, stone: 0x8a92a4, roofKind: 'gable', canopy: [0xdfe8ff, 0x6a7a9a, 0x4a5468], towerRoof: 0x3a4a6a, banner: 0xdfe8ff, fields: null },
   wild: { wall: 0x6a4a30, roof: 0x5a6a2a, trim: 0x3a2a1a, glow: 0x9aff9a, stone: 0x5a6050, roofKind: 'gable', canopy: [0x4dff7a, 0xd8b05a, 0x8a4a2a], towerRoof: 0x3e6a2a, banner: 0x4dff7a, fields: 0x6aa83a },
+  abyss: { wall: 0xe0d2c0, roof: 0xd8746a, trim: 0x2a9a94, glow: 0x7afff0, stone: 0x6a8a88, roofKind: 'dome', canopy: [0x3fd8d2, 0xff9a7a, 0xf0e4d0], towerRoof: 0xb85a64, banner: 0x19c9c4, fields: null },
+  aerie: { wall: 0xf0e6d8, roof: 0xd89a5a, trim: 0xe8c070, glow: 0xffd8a0, stone: 0xd0c4b4, roofKind: 'pyramid', canopy: [0xffcdb0, 0xf0f4ff, 0xe8b850], towerRoof: 0x5a8ac0, banner: 0xffc4a8, fields: 0xe0c060 },
+  under: { wall: 0x5a5064, roof: 0x7a4a6a, trim: 0x3a8a70, glow: 0x9cf0c0, stone: 0x4a4658, roofKind: 'dome', canopy: [0x9cf0c0, 0xe8a04a, 0x8a6ac0], towerRoof: 0x3a3048, banner: 0x9cf0c0, fields: null },
 };
 
 // Shared unit shapes (never disposed: realms live as long as the world).
@@ -782,6 +785,9 @@ export const PLAN: Record<Theme, { castle: boolean; ruined: boolean; village: nu
   circuit: { castle: false, ruined: false, village: 7, ruins: 0, boulders: 4 },
   shatter: { castle: true, ruined: false, village: 5, ruins: 2, boulders: 14 },
   wild: { castle: true, ruined: true, village: 6, ruins: 2, boulders: 8 },
+  abyss: { castle: true, ruined: true, village: 6, ruins: 4, boulders: 6 },
+  aerie: { castle: true, ruined: false, village: 5, ruins: 2, boulders: 3 },
+  under: { castle: false, ruined: false, village: 7, ruins: 2, boulders: 8 },
 };
 
 /** Lit windows and lamps: dim by day, bright after dusk. */

@@ -77,8 +77,8 @@ export class DayNight {
     return `${part} · ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
-  /** Apply to the scene's lights, background, fog and night-glowing materials. */
-  apply(scene: THREE.Scene, hemi: THREE.HemisphereLight, light: THREE.DirectionalLight): void {
+  /** Apply to the scene's lights, background, fog and night-glowing materials. `dark`: lamps are lit whatever the hour, as under the ground. */
+  apply(scene: THREE.Scene, hemi: THREE.HemisphereLight, light: THREE.DirectionalLight, dark = false): void {
     const k = this.daylight;
     hemi.intensity = 0.45 + k * 0.85;
     hemi.color.setRGB(0.42 + k * 0.14, 0.55 + k * 0.16, 0.85 + k * 0.15);
@@ -88,7 +88,7 @@ export class DayNight {
     (scene.background as THREE.Color | null)?.copy(NIGHT_SKY).lerp(DAY_SKY, k);
     if (scene.fog instanceof THREE.FogExp2) scene.fog.color.copy(DUSK_FOG).lerp(DAY_FOG, THREE.MathUtils.clamp(this.sunDir.y * 2.5, 0, 1)).lerp(NIGHT_FOG, 1 - k);
     // Glow only needs touching when it changes noticeably.
-    const glow = Math.round((1 - k) * 40) / 40;
+    const glow = dark ? 1 : Math.round((1 - k) * 40) / 40;
     if (glow !== this.lastGlow) {
       this.lastGlow = glow;
       const s = 0.35 + glow * 0.75;
